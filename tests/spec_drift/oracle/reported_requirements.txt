@@ -1,0 +1,23 @@
+# Oracle de la longueur : les 18 exigences que « openspec validate --specs --strict --json » (OpenSpec 2.3.0) signale
+# (« Requirement text is very long (>500 characters) ») sur les fichiers de spec fictifs de ce dossier.
+# Enregistré une fois, depuis un arbre temporaire fait de ces seuls fichiers ; noms et longueurs lus dans « openspec show <spec> --type spec --json ».
+# Une ligne : capacité, nom de l'exigence, longueur de son texte en caractères (unités UTF-16 comme OpenSpec), séparés par des tabulations.
+# Un changement de mesure d'une nouvelle version d'OpenSpec n'est pas vu : sa mise à jour enregistre la liste de nouveau.
+catalogue-search	Known shelves	740
+late-fees	One rule computes every fee	775
+late-fees	Fee waivers are listed once	669
+member-cards	The card holds the address and the guardian entry	952
+member-cards	Reading and browsing stay allowed	582
+opening-hours	The desk refuses to open during the yearly count	803
+opening-hours	The holiday option refuses what it cannot check	657
+reservation-queue	The reader is offered a batch at a pickup date	501
+return-desk	A return is refused without a matching loan	823
+return-desk	A return waits while the count is running	839
+room-booking	The booking is refused before any key is handed out	939
+room-booking	The booking honours the closing lock	768
+room-booking	The booking records its outcome	583
+room-booking	A group session uses its own room	937
+room-booking	Rooms are typed and tied to separate floors	536
+stock-count	The count check tells a clerk whether a count is running	977
+stock-count	The head status shows the ready shelves and the night job	745
+stock-count	The count lock freezes only the shelves of the round	1407

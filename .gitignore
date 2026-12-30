@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+/workshop.json
+/workshop.version
+/docs/process/agents/
+/.claude/

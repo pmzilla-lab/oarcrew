@@ -1,0 +1,9 @@
+# Folders and local files of the bike rental project, read by tools/lab_paths.py and tools/lab_paths.sh.
+folder	content	BIKE_WORKSPACE	-
+folder	data	BIKE_DATA	.bike-data
+folder	backups	BIKE_BACKUPS	backups
+folder	run	BIKE_RUN	run
+folder	context	BIKE_CONTEXT	context
+folder	worktrees	BIKE_WORKTREES	worktrees
+folder	pinned	BIKE_PINNED	pinned-copy
+file	price_list	private/prices.txt	BIKE_PRICES
