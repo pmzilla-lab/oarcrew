@@ -29,6 +29,18 @@ import push_workshop  # noqa: E402
 REAL_GIT = shutil.which("git", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
 ADDRESS = "masked@example.invalid"
 REMOTE, ANONYMOUS, CONTROL = "ssh://fake/private.git", "https://fake/private.git", "https://fake/public.git"
+SECTION = "## Test Oarcrew itself (from its clone)"
+
+
+def guide(*commands):
+    """The section of the guide that lists the suites of a commit, by default the one the laid list holds."""
+    lines = "".join(f"    {command}\n" for command in commands or ("sh tests/unit/run.sh",))
+    return f"# Setup\n\n{SECTION}\n\nPython and Git.\n\n{lines}\n## Next section\n\n    echo not a suite\n"
+
+
+def versions(*numbers):
+    numbers = numbers or ("0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.2.0", "0.1.0")
+    return "# Versions\n\n" + "".join(f"## Version {n} (invented)\n\n- note of {n}\n\n" for n in numbers)
 
 
 class PushCase(unittest.TestCase):
@@ -41,12 +53,14 @@ class PushCase(unittest.TestCase):
         for path in (self.fakes, self.repo, self.reviews, self.tmp / "home"):
             path.mkdir()
         source = FAKES.read_text(encoding="utf-8")
-        for name in ("git", "security", "ssh-agent", "ssh-add", "scan"):
+        for name in ("git", "security", "ssh-agent", "ssh-add", "scan", "gh", "ssh-keygen"):
             program = self.fakes / name
             program.write_text(f"#!{sys.executable} -B\n" + source, encoding="utf-8")
             program.chmod(0o755)
         self.git(self.repo, "init", "--quiet", "-b", "main")
-        self.base = self.commit({"tests/unit/run.sh": "echo checked\n", "VERSION": "1\n"})
+        self.base = self.commit({"tests/unit/run.sh": "echo checked\n", "VERSION": "0.1.0\n", "docs/setup.md": guide(),
+                                 "docs/versions.md": versions(),
+                                 "tools/install_version.py": (TOOLS / "install_version.py").read_text(encoding="utf-8")})
         self.git(self.tmp, "init", "--quiet", "--bare", "-b", "main", str(self.remote))
         self.git(self.remote, "fetch", "--quiet", str(self.repo), self.base)
         self.git(self.remote, "update-ref", "refs/heads/main", self.base)
@@ -56,7 +70,7 @@ class PushCase(unittest.TestCase):
             REMOTE: {"folder": str(self.remote)}, CONTROL: {"folder": str(public)},
             ANONYMOUS: {"folder": None, "error": "fatal: could not read Username"}}}
         self.save_world()
-        self.tip = self.commit({"VERSION": "2\n"})
+        self.tip = self.commit({"VERSION": "0.2.0\n"})
         self.lay()
         self.review(self.tip, self.base)
 
@@ -85,11 +99,12 @@ class PushCase(unittest.TestCase):
 
     def settings(self, **changes):
         programs = {"git": str(self.fakes / "git"), "security": str(self.fakes / "security"), "ssh": "/usr/bin/true",
-                    "ssh_agent": str(self.fakes / "ssh-agent"), "ssh_add": str(self.fakes / "ssh-add")}
+                    "ssh_agent": str(self.fakes / "ssh-agent"), "ssh_add": str(self.fakes / "ssh-add"),
+                    "gh": str(self.fakes / "gh")}
         return {"active": False, "remote_url": REMOTE, "anonymous_url": ANONYMOUS, "control_url": CONTROL,
                 "workshop_repository": str(self.repo), "reviews_folder": str(self.reviews), "masked_address": ADDRESS,
                 "keychain_service": "invented-service", "suite_path": "/usr/bin:/bin:" + os.path.dirname(sys.executable),
-                "copies_folder": str(self.copies), "suites_time_limit": 60, "refused_commits": [],
+                "copies_folder": str(self.copies), "installed_versions": str(self.tmp / "versions"), "suites_time_limit": 60, "refused_commits": [],
                 "scan_command": [str(self.fakes / "scan")], "scan_environment": {}, "programs": programs, **changes}
 
     def lay(self, command="sh tests/unit/run.sh", active=True, controls=None, laid=0, **changes):
@@ -99,6 +114,7 @@ class PushCase(unittest.TestCase):
         else:
             # The dry run that opens the first push, as the owner leaves it.
             journal = f"2020-01-01T00:00:00\t{'0' * 40}\t0\t{push_workshop.CHECKED}\n".encode()
+        self.controls = [str(Path(path).resolve()) for path in ([self.fakes / "scan"] if controls is None else controls)]
         inputs = self.tmp / "inputs"
         inputs.mkdir(exist_ok=True)
         (inputs / "settings.json").write_text(json.dumps(self.settings(**changes)), encoding="utf-8")
@@ -123,7 +139,7 @@ class PushCase(unittest.TestCase):
     def switch_on(self):
         path = self.installed / "settings.json"
         path.write_text(json.dumps(dict(json.loads(path.read_text()), active=True)), encoding="utf-8")
-        push_install.write_fingerprints(self.installed, [str(self.fakes / "scan")])
+        push_install.write_fingerprints(self.installed, self.controls)   # every control named at laying
 
     def installer(self, *args, script=TOOLS / "push_install.py", **env):
         return subprocess.run([sys.executable, "-I", "-B", str(script), *map(str, args)],
@@ -148,6 +164,14 @@ class PushCase(unittest.TestCase):
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [r for r in rows if (program is None or r["program"] == program) and (command is None or r.get("command") == command)]
 
+    def main_pushes(self):
+        return [c for c in self.calls("git", "push")
+                if c["argv"][-1].endswith(":refs/heads/main") and "--dry-run" not in c["argv"]]
+
+    def remote_tags(self):
+        rows = self.git(self.remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/tags").splitlines()
+        return dict(row.split() for row in rows)
+
     def remote_main(self):
         return self.git(self.remote, "rev-parse", "refs/heads/main")
 
@@ -171,12 +195,39 @@ class PushCase(unittest.TestCase):
             self.assertFalse(os.path.exists(agent["socket"]))
 
 
+# Runs the laid command as another interpreter would see itself: only sys.version_info is replaced.
+AS_PYTHON = ("import collections, runpy, sys\n"
+             "V = collections.namedtuple('V', 'major minor micro releaselevel serial')\n"
+             "sys.version_info = V(*map(int, sys.argv[1].split('.')), 'final', 0)\n"
+             "sys.argv = sys.argv[2:]\n"
+             "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+
+
+class OtherPython(PushCase):
+    def test_a_python_other_than_3_15_is_refused_before_any_network_or_push(self):
+        for version in ("3.14.7", "3.16.0"):
+            for mode in ((), ("--check",)):
+                with self.subTest(version=version, mode=mode):
+                    before = len(self.calls())
+                    done = subprocess.run([sys.executable, "-I", "-B", "-c", AS_PYTHON, version,
+                                           str(self.installed / "push_workshop.py"), *mode, self.tip],
+                                          env=self.environment(), stdin=subprocess.DEVNULL, capture_output=True,
+                                          encoding="utf-8", timeout=90)
+                    said = done.stdout + done.stderr
+                    self.assertNotIn(done.returncode, (0, 98, 99), said)   # 98 and 99 say main may be on the remote
+                    self.assertIn("Python 3.15", said)
+                    self.assertIn(version, said)
+                    self.assertEqual(self.remote_main(), self.base)
+                    self.assertEqual([c for c in self.calls()[before:] if c["program"] != "git"
+                                      or c.get("command") in ("ls-remote", "push", "fetch")], [], said)
+
+
 class Done(PushCase):
     def test_one_push_without_force_after_every_check(self):
         done = self.run_push(self.tip)
-        self.expect(done, 0, "pushed (code 0)", "the installation remains the author's gesture")
+        self.expect(done, 0, "pushed (code 0)")
         self.assertEqual(self.remote_main(), self.tip)
-        pushes = self.calls("git", "push")
+        pushes = self.main_pushes()
         self.assertEqual(len(pushes), 1)
         argv = pushes[0]["argv"]
         self.assertEqual(argv[argv.index("push"):], ["push", "--no-follow-tags", REMOTE, f"{self.tip}:refs/heads/main"])
@@ -184,14 +235,15 @@ class Done(PushCase):
         self.assertEqual(self.journal()[-1].split("\t")[1:], [self.tip, "0", "pushed"])
 
     def test_check_only_pushes_nothing(self):
-        self.refused(self.run_push("--check", self.tip), "CHECK OK: nothing was pushed", code=0)
+        self.expect(self.run_push("--check", self.tip), 0, "CHECK OK: nothing was pushed")
+        self.assertEqual([c for c in self.calls("git", "push") if "--dry-run" not in c["argv"]], [])
         self.assertEqual(self.remote_main(), self.base)
         self.assertFalse(self.copies.exists())
 
     def test_already_pushed_neither_pushes_nor_copies_nor_counts(self):
         self.expect(self.run_push(self.tip), 0)
-        self.expect(self.run_push(self.tip), 0, "already pushed")
-        self.assertEqual(len(self.calls("git", "push")), 1)
+        self.expect(self.run_push(self.tip), 0, "already")
+        self.assertEqual(len(self.main_pushes()), 1)
         self.assertEqual(len(list(self.copies.glob("*.bundle"))), 1)
 
     def test_copy_holds_the_previous_main_and_none_is_overwritten(self):
@@ -216,35 +268,30 @@ class Done(PushCase):
         anonymous = [c for c in self.calls("git", "ls-remote") if c["address"] in (ANONYMOUS, CONTROL)]
         self.assertTrue(anonymous and not any(c["agent"] for c in anonymous))
 
-    def test_second_push_waits_for_the_next_day_unless_the_owner_asks(self):
+    def test_two_versions_in_one_day_are_both_published(self):
         self.expect(self.run_push(self.tip), 0)
-        later = self.commit({"VERSION": "3\n"})
+        later = self.commit({"VERSION": "0.3.0\n"})
         self.review(later, self.tip, name="later.md")
-        self.expect(self.run_push(later), 95, "wait for tomorrow")
-        self.assertEqual(len(self.calls("git", "push")), 1)
-        session = self.run_push("--second", later, env={"CLAUDECODE": "1"})
-        self.expect(session, 96)
-        self.expect(self.run_push("--second", later), 96)   # no terminal
+        self.expect(self.run_push(later), 0, "pushed (code 0)")
+        self.assertEqual(self.remote_main(), later)
+        self.assertEqual(len(self.main_pushes()), 2)
+
+    def test_second_form_is_refused_even_by_the_owner_in_a_terminal(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
-        self.expect(self.run_push("--second", later, stdin=slave), 0, "second push")
-        self.assertEqual(self.remote_main(), later)
-        self.assertEqual(self.journal()[-1].split("\t")[3], "second push")
+        self.refused(self.run_push("--second", self.tip, stdin=slave), "argument refused", code=96)
 
-    def test_a_push_of_yesterday_does_not_count(self):
-        yesterday = (datetime.datetime.now() - datetime.timedelta(days=1)).isoformat(timespec="seconds")
-        (self.installed / "journal.tsv").write_text(f"{yesterday}\t{self.base}\t0\tpoussée\n", encoding="utf-8")
-        self.expect(self.run_push(self.tip), 0)
-
-    def test_causes_journalled_in_french_still_count(self):
-        now = datetime.datetime.now().isoformat(timespec="seconds")
-        for cause in ("poussée", "deuxième poussée", "poussée à vérifier", "poussée en cours"):
+    def test_causes_journalled_in_french_still_open_the_first_push(self):
+        for cause in ("poussée", "deuxième poussée", "poussée à vérifier", "CONTRÔLE OK : rien n'a été poussé"):
             with self.subTest(cause=cause):
-                (self.installed / "journal.tsv").write_text(
-                    f"2020-01-01T00:00:00\t{self.base}\t0\tCONTRÔLE OK : rien n'a été poussé\n{now}\t{self.base}\t0\t{cause}\n",
-                    encoding="utf-8")
-                self.refused(self.run_push(self.tip), "wait for tomorrow")
+                self.git(self.remote, "update-ref", "refs/heads/main", self.base)
+                for tag in self.remote_tags():
+                    self.git(self.remote, "update-ref", "-d", f"refs/tags/{tag}")
+                self.world["releases"] = {}
+                self.save_world()
+                (self.installed / "journal.tsv").write_text(f"2020-01-01T00:00:00\t{self.base}\t0\t{cause}\n", encoding="utf-8")
+                self.expect(self.run_push(self.tip), 0)
 
     def test_pushed_tree_does_not_replace_the_command_nor_its_suites(self):
         tip = self.commit({"tools/push_workshop.py": "raise SystemExit(0)\n", "workshop.json": "{}"})
@@ -328,7 +375,7 @@ class Refusals(PushCase):
 
     def test_refused_commit_in_the_history(self):
         middle = self.tip
-        tip = self.commit({"VERSION": "3\n"})
+        tip = self.commit({"VERSION": "0.3.0\n"})
         self.review(tip, self.base)
         self.lay(refused_commits=[f"refused-version {middle}"])
         self.refused(self.run_push(tip), "refused commit", middle[:7])
@@ -347,7 +394,7 @@ class Refusals(PushCase):
 
     def test_unmasked_address_is_not_shown(self):
         self.identity = {"GIT_COMMITTER_EMAIL": "person@real.invalid"}
-        tip = self.commit({"VERSION": "3\n"})
+        tip = self.commit({"VERSION": "0.3.0\n"})
         self.review(tip, self.base)
         done = self.run_push(tip)
         self.refused(done, "unmasked address", tip[:7])
@@ -383,8 +430,8 @@ class Refusals(PushCase):
         others = self.other_refs()
         self.expect(self.run_push(self.tip), 0, "pushed (code 0)")
         self.assertEqual(self.remote_main(), self.tip)
-        self.assertEqual(self.other_refs(), others)
-        pushes = self.calls("git", "push")
+        self.assertEqual([row for row in self.other_refs() if not row.startswith("refs/tags/v0.2.0 ")], others)
+        pushes = self.main_pushes()
         self.assertEqual(len(pushes), 1)
         argv = pushes[0]["argv"]
         self.assertEqual(argv[argv.index("push") + 1:], ["--no-follow-tags", REMOTE, f"{self.tip}:refs/heads/main"])
@@ -430,6 +477,13 @@ class Refusals(PushCase):
         self.admit("v1.0.0")
         self.git(self.repo, "tag", "-d", "v1.0.0")     # admitted, but gone from the workshop
         self.refused(self.run_push(self.tip), "reference: refs/tags/v1.0.0")
+
+    def test_admitted_tag_on_another_object_in_the_workshop(self):
+        self.share("refs/tags/v1.0.0")
+        self.admit("v1.0.0")                                            # the admitted object is the remote's
+        self.git(self.repo, "tag", "-f", "v1.0.0", self.tip)            # moved in the workshop only
+        self.refused(self.run_push(self.tip), "reference: refs/tags/v1.0.0")
+        self.assertEqual(self.remote_main(), self.base)
 
     def test_admitted_tags_badly_written(self):
         for value in (["v1.0.0"], None, {"v1.0.0": self.base[:7]}, {"refs/tags/v1.0.0": self.base}, {"v1.0": self.base},
@@ -503,9 +557,9 @@ class Refusals(PushCase):
 
     def test_journal_absent_or_unreadable(self):
         (self.installed / "journal.tsv").write_text("garbled\n", encoding="utf-8")
-        self.refused(self.run_push(self.tip), "wait for tomorrow")
+        self.refused(self.run_push(self.tip), "journal")
         (self.installed / "journal.tsv").unlink()
-        self.refused(self.run_push(self.tip), "wait for tomorrow")
+        self.refused(self.run_push(self.tip), "journal")
 
     def test_refusal_is_logged_once(self):
         self.review(self.tip, self.tip)
@@ -541,12 +595,15 @@ class Outcomes(PushCase):
         self.save_world()
         self.expect(self.run_push(self.tip), 0)
 
-    def test_unconfirmed_result_counts_for_the_day(self):
+    def test_unconfirmed_result_is_to_be_checked_and_a_later_call_publishes(self):
         self.world["push"] = "lie"
         self.save_world()
         self.expect(self.run_push(self.tip), 98, "possibly pushed, to be checked")
-        self.assertEqual(len(self.calls("git", "push")), 1)
-        self.expect(self.run_push(self.tip), 95, "wait for tomorrow")
+        self.assertEqual(len(self.main_pushes()), 1)
+        self.assertEqual(self.remote_tags(), {})
+        self.world["push"] = "ok"
+        self.save_world()
+        self.expect(self.run_push(self.tip), 0)
 
     def test_repository_public_after_the_push(self):
         self.world["push"] = "then public"
@@ -575,12 +632,12 @@ class Review319(PushCase):
     """One test per finding of the first review."""
 
     def later(self):
-        later = self.commit({"VERSION": "3\n"})
+        later = self.commit({"VERSION": "0.3.0\n"})
         self.review(later, self.tip, name="later.md")
         return later
 
-    def test_failed_push_with_unreadable_remote_is_to_be_checked_and_counts(self):
-        for behaviour in ("sent then lost", "lost"):
+    def test_failed_push_with_unreadable_remote_is_to_be_checked(self):
+        for behaviour, number in (("sent then lost", "0.3.0"), ("lost", "0.4.0")):
             with self.subTest(behaviour=behaviour):
                 remote = dict(self.world["remotes"][REMOTE])
                 self.world["push"] = behaviour
@@ -589,10 +646,15 @@ class Review319(PushCase):
                 self.world["push"], self.world["remotes"][REMOTE] = "ok", remote
                 self.save_world()
                 base = self.remote_main()
-                later = self.commit({"VERSION": f"later {behaviour}\n"})
+                later = self.commit({"VERSION": f"{number}\n"})
                 self.review(later, base, name="later.md")
                 (self.reviews / "review.md").unlink(missing_ok=True)
-                self.expect(self.run_push(later), 95, "wait for tomorrow")
+                self.expect(self.run_push(later), 0)
+                for tag in self.remote_tags():
+                    self.git(self.remote, "update-ref", "-d", f"refs/tags/{tag}")
+                self.world = json.loads((self.fakes / "world.json").read_text(encoding="utf-8"))
+                self.world["releases"] = {}
+                self.save_world()
                 self.git(self.remote, "update-ref", "refs/heads/main", self.base)
                 self.git(self.repo, "reset", "--quiet", "--hard", self.tip)
                 (self.reviews / "later.md").unlink()
@@ -608,7 +670,7 @@ class Review319(PushCase):
         outputs = [child.communicate(timeout=60)[0] for child in children]
         self.assertEqual(sorted(child.returncode for child in children), [0, 95], outputs)
         self.assertIn("another call is in progress", "".join(outputs))
-        self.assertEqual(len(self.calls("git", "push")), 1)
+        self.assertEqual(len(self.main_pushes()), 1)
 
     def test_main_that_moves_during_the_checks_is_not_pushed_on(self):
         self.world["scan"] = "move"
@@ -658,7 +720,7 @@ class Review319(PushCase):
     def test_key_is_not_loaded_during_the_local_checks(self):
         self.expect(self.run_push(self.tip), 0)
         self.assertFalse(self.calls("scan")[0]["agent_alive"])
-        self.assertEqual(len(self.calls("ssh-agent")), 2)
+        self.assertEqual(len(self.calls("ssh-agent")), 3)   # remote reads, push of main, push of the tag
         self.assert_agent_stopped()
 
     def test_control_tool_without_fingerprint(self):
@@ -672,6 +734,15 @@ class Review319(PushCase):
             with self.subTest(command=command):
                 self.assertIn("control tool", self.lay(scan_command=command, controls=controls, laid=95))
         self.lay(scan_command=[scan, "-I", "--strict"])
+
+    def test_a_fault_in_free_command_is_said_to_be_in_free_command(self):
+        path = self.installed / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(dict(settings, free_command=["/usr/bin/false"])), encoding="utf-8")
+        push_install.write_fingerprints(self.installed, self.controls)   # /usr/bin/false gets no fingerprint
+        done = self.run_push(self.tip)
+        self.refused(done, "control tool", "free_command", code=97)
+        self.assertNotIn("scan_command", done.all)
 
     def test_agent_socket_is_out_of_reach_of_the_suites(self):
         mark = self.tmp / "tmpdir"
@@ -742,16 +813,14 @@ class OwnerStep(PushCase):
         baseless.write_text(f"revue : command ; sha={self.reviewed} ; verdict=passe ; bloquants=0\n", encoding="utf-8")
         blocked = self.tmp / "blocked.md"
         blocked.write_text(f"revue : command ; sha={self.reviewed} ; verdict=refus ; bloquants=1\n", encoding="utf-8")
-        for args, text in ((["--review", passed], "publication"), (["--release-published"], "review"),
-                           (["--release-published", "--review", blocked], "review"),
-                           (["--release-published", "--review", baseless], "review")):
+        for args in ([], ["--review", blocked], ["--review", baseless]):
             done = self.activate(*args)
             self.assertEqual(done.returncode, 95, done.stdout)
-            self.assertIn(text, done.stdout)
-        done = self.activate("--release-published", "--review", passed, CLAUDECODE="1")
+            self.assertIn("review", done.stdout)
+        done = self.activate("--review", passed, CLAUDECODE="1")
         self.assertEqual(done.returncode, 95, done.stdout)
         self.refused(self.run_push(self.tip), "not in service yet")
-        done = self.activate("--release-published", "--review", passed)
+        done = self.activate("--review", passed)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         (self.installed / "journal.tsv").write_bytes(b"")
         self.refused(self.run_push(self.tip), "--check trial")

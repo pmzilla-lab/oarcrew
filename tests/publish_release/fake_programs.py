@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(sys.argv[0]).resolve().parent
@@ -48,7 +49,15 @@ def git(argv):
     def run():
         if command == "push" and public and state.get("push") == "moved":
             move(state["public_remote"])
+        real = "--dry-run" not in argv
+        if public and command == state.get("hang") and real:
+            time.sleep(30)
+        silent = state.get("hang_private") if command == "push" and not public and real else None
+        if silent == "before":   # nothing received, and never an answer
+            time.sleep(30)
         code = subprocess.run([REAL_GIT, *argv], env=env).returncode
+        if silent == "after" or (public and command == state.get("hang_after") and real):   # received, answer never sent
+            time.sleep(30)
         if command == "push" and public and state.get("push") == "lost answer":
             print("fatal: the remote end hung up unexpectedly", file=sys.stderr)
             return 1
@@ -168,6 +177,8 @@ def after(program, command, rank):
             continue
         if hook["do"] == "kill":
             os.kill(os.getppid(), signal.SIGKILL)
+        elif hook["do"] == "run":   # something changes outside while the tool works
+            subprocess.run(hook["argv"], check=True, capture_output=True)
         elif hook["do"] == "commit":   # somebody else commits in that folder
             (Path(hook["folder"]) / hook["name"]).write_text("elsewhere\n", encoding="utf-8")
             for args in (("add", hook["name"]), ("commit", "--quiet", "-m", "elsewhere")):

@@ -20,7 +20,10 @@ AUDIT_FILE = base.OPTIONAL["documents"]["audit_checks"]
 
 
 def missing(name):
-    return f"workshop.json: setting {name} is missing or empty, and {LIST} requires it"
+    line = f"workshop.json: setting {name} is missing or empty, and {LIST} requires it"
+    if name == "limits.protective_suites":
+        line += ': write the names of your own suites, such as ["access_guard", "export_guard"]'
+    return line
 
 
 def no_file(name, path):

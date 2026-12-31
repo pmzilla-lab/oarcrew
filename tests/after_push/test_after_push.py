@@ -6,6 +6,7 @@ Throwaway repositories with a local bare remote, and a fake ticket service that 
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,9 @@ from pathlib import Path
 WORKSHOP = Path(__file__).resolve().parents[2]
 ZSH = shutil.which("zsh") or "/bin/zsh"
 MAIN_REF = "refs/remotes/origin/main"
+# The tracker of tools/ticket_life.py, played by the fake command of tests/ticket_life.
+TRACKER = WORKSHOP / "tests" / "ticket_life" / "fake_tracker.py"
+ON_MAIN_OF_ONE = "ABC-1 one"   # a commit subject that carries the key of the ticket
 SERVICE = """import sys
 from pathlib import Path
 log, action, key = sys.argv[1:]
@@ -57,16 +61,16 @@ class Case(unittest.TestCase):
     def git(self, folder, *args):
         return subprocess.run(["git", "-C", str(folder), *args], env=self.env, check=True, capture_output=True, text=True, timeout=30).stdout
 
-    def commit(self, folder, name):
+    def commit(self, folder, name, message=None):
         (folder / f"{name}.txt").write_text(name, encoding="utf-8")
         self.git(folder, "add", "-A")
-        self.git(folder, "commit", "--quiet", "-m", name)
+        self.git(folder, "commit", "--quiet", "-m", message or name)
 
-    def worktree(self, branch, commit=True, push=False):
+    def worktree(self, branch, commit=True, push=False, message=None):
         path = self.base / f"wt {branch}"
         self.git(self.repo, "worktree", "add", "--quiet", "-b", branch, str(path))
         if commit:
-            self.commit(path, branch)
+            self.commit(path, branch, message)
         if push:
             self.git(self.repo, "push", "--quiet", "origin", f"{branch}:main")
         return path
@@ -78,6 +82,41 @@ class Case(unittest.TestCase):
     def calls(self):
         return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
+    def use_tracker(self):
+        """Wire tools/ticket_life.py with its tracker, which holds ABC-1 in Code. The former commands stay in the settings."""
+        self.tracker = self.base / "tracker"
+        self.tracker.mkdir()
+        ticket = {"number": 1, "title": "ABC-1 invented subject", "state": "open", "status": "Code", "milestone": None, "parent": None,
+                  "blocked_by": [], "rank": None, "expected": None, "comments": [], "reopened_at": None, "status_changed_at": None}
+        (self.tracker / "tickets.json").write_text(json.dumps({"date": "2026-03-01", "issues": [ticket], "releases": []}), encoding="utf-8")
+        shutil.copy(WORKSHOP / "tools" / "ticket_life.py", self.repo / "tools" / "ticket_life.py")
+        command = [sys.executable, str(TRACKER), str(self.tracker)]
+        settings = json.loads((self.repo / "workshop.json").read_text(encoding="utf-8"))
+        settings["ticket_life"] = {"read_command": [*command, "read"], "write_command": [*command, "write"], "key_prefix": "ABC-",
+                                   "text_check": "none"}
+        (self.repo / "workshop.json").write_text(json.dumps(settings), encoding="utf-8")
+        self.git(self.repo, "add", "-A")
+        self.git(self.repo, "commit", "--quiet", "-m", "tracker")
+        self.git(self.repo, "push", "--quiet", "origin", "main")
+
+    def ticket(self):
+        return json.loads((self.tracker / "tickets.json").read_text(encoding="utf-8"))["issues"][0]
+
+    def written(self):
+        """What the tracker received, the hidden mark of a comment left out."""
+        path = self.tracker / "writes.jsonl"
+        writes = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        for item in writes:
+            if "comment" in item:
+                item["comment"] = re.sub(r"^<!--.*?-->\s*", "", item["comment"], flags=re.S)
+        return writes
+
+    def on_main_comment(self, commit):
+        return {"number": 1, "comment": f"On main: {commit[:7]}"}
+
+    def head(self, remote, branch):
+        return self.git(self.base / remote, "rev-parse", branch).strip()
+
 
 class Done(Case):
     def done(self, branch, ticket="ABC-1", *more):
@@ -85,31 +124,46 @@ class Done(Case):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run.stdout
 
-    def test_pushed_branch_loses_its_worktree_and_its_ticket_is_closed(self):
-        path = self.worktree("one", push=True)
-        output = self.done("one")
+    def pushed_work(self):
+        """(worktree, main before its push, pushed commit) of the work of ABC-1, the tracker wired."""
+        self.use_tracker()
+        start = self.head("remote.git", "main")
+        path = self.worktree("one", push=True, message=ON_MAIN_OF_ONE)
+        return path, start, self.head("remote.git", "main")
+
+    def test_pushed_branch_loses_its_worktree_and_its_ticket_is_told_not_closed(self):
+        path, start, tip = self.pushed_work()
+        output = self.done("one", "ABC-1", "--from", start)
         self.assertFalse(path.exists())
-        self.assertEqual(self.calls(), ["close ABC-1"])
+        self.assertEqual(self.written(), [self.on_main_comment(tip)])
+        self.assertEqual((self.ticket()["status"], self.ticket()["state"]), ("Code", "open"))
+        self.assertEqual(self.calls(), [])
         self.assertNotIn("warning", output)
 
     def test_a_gesture_left_puts_the_ticket_in_waiting(self):
-        self.worktree("one", push=True)
-        self.done("one", "ABC-1", "--gesture-left")
-        self.assertEqual(self.calls(), ["wait ABC-1"])
-
-    def test_a_branch_that_was_not_pushed_keeps_everything(self):
-        path = self.worktree("one")
-        self.assertIn("push not proved", self.done("one"))
-        self.assertTrue(path.exists())
+        _, start, _ = self.pushed_work()
+        self.done("one", "ABC-1", "--from", start, "--gesture-left")
+        self.assertEqual((self.ticket()["status"], self.ticket()["state"]), ("Waiting", "open"))
+        self.assertTrue(self.ticket()["expected"])
         self.assertEqual(self.calls(), [])
 
-    def test_a_changed_worktree_stays_with_one_warning_and_the_ticket_is_still_closed(self):
-        path = self.worktree("one", push=True)
+    def test_a_branch_that_was_not_pushed_keeps_everything(self):
+        self.use_tracker()
+        start = self.head("remote.git", "main")
+        path = self.worktree("one", message=ON_MAIN_OF_ONE)
+        self.assertIn("push not proved", self.done("one", "ABC-1", "--from", start))
+        self.assertTrue(path.exists())
+        self.assertEqual(self.written(), [])
+        self.assertEqual(self.calls(), [])
+
+    def test_a_changed_worktree_stays_with_one_warning_and_the_ticket_is_still_told(self):
+        path, start, tip = self.pushed_work()
         (path / "draft.txt").write_text("x", encoding="utf-8")
-        output = self.done("one")
+        output = self.done("one", "ABC-1", "--from", start)
         self.assertTrue((path / "draft.txt").exists())
         self.assertEqual(output.count("warning"), 1, output)
-        self.assertEqual(self.calls(), ["close ABC-1"])
+        self.assertEqual(self.written(), [self.on_main_comment(tip)])
+        self.assertEqual(self.calls(), [])
 
     def test_a_locked_worktree_is_never_forced(self):
         path = self.worktree("one", push=True)
@@ -117,10 +171,13 @@ class Done(Case):
         self.assertIn("refused by Git", self.done("one"))
         self.assertTrue(path.exists())
 
-    def test_a_failed_ticket_command_is_one_warning_and_code_zero(self):
-        self.worktree("one", push=True)
-        output = self.done("one", "BROKEN-1")
-        self.assertEqual(output.count("warning"), 1, output)
+    def test_a_ticket_the_tracker_refuses_is_one_line_and_code_zero(self):
+        path, start, _ = self.pushed_work()
+        (self.tracker / "write-down").touch()
+        output = self.done("one", "ABC-1", "--from", start)
+        self.assertEqual(output.count("not updated"), 1, output)
+        self.assertIn("ticket: ABC-1: not updated (tracker not reachable)", output)
+        self.assertFalse(path.exists(), output)
 
     def test_missing_settings_change_nothing_and_code_zero(self):
         path = self.worktree("one", push=True)
@@ -129,8 +186,10 @@ class Done(Case):
         self.assertTrue(path.exists())
 
     def test_a_key_that_looks_like_an_option_is_refused(self):
+        self.use_tracker()
         run = self.run_tool("done", "--branch", "main", "--ticket=--force")
         self.assertEqual(run.returncode, 2)
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
 
 
@@ -172,12 +231,16 @@ class FromTheRemovedWorktree(Case):
         return subprocess.run([sys.executable, "-I", str(folder / "tools" / "after_push.py"), *args], env=self.env, cwd=folder,
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=90)
 
-    def test_done_still_closes_the_ticket(self):
-        path = self.worktree("one", push=True)
-        run = self.run_from(path, "done", "--branch", "one", "--ticket", "ABC-1")
+    def test_done_still_tells_the_ticket(self):
+        self.use_tracker()
+        start = self.head("remote.git", "main")
+        path = self.worktree("one", push=True, message=ON_MAIN_OF_ONE)
+        tip = self.head("remote.git", "main")
+        run = self.run_from(path, "done", "--branch", "one", "--ticket", "ABC-1", "--from", start)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertFalse(path.exists(), run.stdout)
-        self.assertEqual(self.calls(), ["close ABC-1"])
+        self.assertEqual(self.written(), [self.on_main_comment(tip)])
+        self.assertEqual(self.calls(), [])
         self.assertNotIn("warning", run.stdout)
 
     def test_the_inventory_goes_on_after_its_own_tree(self):
@@ -273,10 +336,13 @@ class Ready(Case):
         (self.base / "step.zsh").write_text("".join(lines), encoding="utf-8")
 
     def assert_refused(self, reason):
+        if not (self.base / "tracker").exists():
+            self.use_tracker()
         (self.repo / "tools" / "simulation_geste.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
         run = self.run_tool("ready", "--ticket", "ABC-1", "--step", "step.zsh")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn(reason, run.stdout)
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
 
     def test_a_step_without_branch_or_tip_is_refused(self):
@@ -290,12 +356,17 @@ class Ready(Case):
         self.assert_refused("TICKET")
 
     def test_only_a_green_simulation_puts_the_ticket_in_waiting(self):
+        self.use_tracker()
         self.step_file()
-        for code, expected in ((1, []), (0, ["wait ABC-1"])):
+        for code, expected in ((1, "Code"), (0, "Waiting")):
             (self.repo / "tools" / "simulation_geste.py").write_text(f"raise SystemExit({code})\n", encoding="utf-8")
             run = self.run_tool("ready", "--ticket", "ABC-1", "--step", "step.zsh")
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
-            self.assertEqual(self.calls(), expected)
+            self.assertEqual(self.ticket()["status"], expected)
+            self.assertEqual(self.calls(), [])
+            if code:
+                self.assertEqual(self.written(), [])
+        self.assertIn("step.zsh", self.ticket()["expected"])
 
 
 class Body(Case):
@@ -322,59 +393,77 @@ class Body(Case):
         return subprocess.run([ZSH, "-f", str(path)], env={**self.env, "ETAPE_DIR": str(steps)}, cwd=self.base, capture_output=True,
                               text=True, stdin=subprocess.DEVNULL, timeout=90)
 
+    def work(self):
+        """(worktree, commit) of the work of ABC-1, the tracker wired, nothing pushed."""
+        self.use_tracker()
+        path = self.worktree("one", message=ON_MAIN_OF_ONE)
+        return path, self.git(self.repo, "rev-parse", "one").strip()
+
     def test_a_successful_push_ends_the_branch(self):
-        path = self.worktree("one")
+        path, tip = self.work()
         run = self.step("one")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertFalse(path.exists())
-        self.assertEqual(self.calls(), ["close ABC-1"])
+        self.assertEqual(self.written(), [self.on_main_comment(tip)])
+        self.assertEqual((self.ticket()["status"], self.ticket()["state"]), ("Code", "open"))
+        self.assertEqual(self.calls(), [])
 
     def test_a_refused_push_ends_nothing(self):
-        path = self.worktree("one")
+        path, _ = self.work()
         self.git(self.repo, "remote", "set-url", "origin", str(self.base / "absent.git"))
         run = self.step("one")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertTrue(path.exists())
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
 
-    def pushed(self, branch):
-        """True when the remote holds the tip of the branch."""
-        return self.git(self.base / "remote.git", "rev-parse", "main") == self.git(self.repo, "rev-parse", branch)
+    def pushed(self, commit):
+        """True when the main of the remote is this commit."""
+        return self.head("remote.git", "main") == commit
 
     def test_a_refused_removal_leaves_the_push_successful(self):
-        path = self.worktree("one")
+        path, tip = self.work()
         self.git(self.repo, "worktree", "lock", str(path))
         run = self.step("one")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertTrue(self.pushed("one"))
+        self.assertTrue(self.pushed(tip))
         self.assertTrue(path.exists())
         self.assertIn("refused by Git", run.stdout)
-        self.assertEqual(self.calls(), ["close ABC-1"])
+        self.assertEqual(self.written(), [self.on_main_comment(tip)])
+        self.assertEqual(self.calls(), [])
 
     def test_an_unreachable_service_leaves_the_push_successful(self):
+        path, tip = self.work()
         absent = [str(self.base / "absent-service")]
-        (self.repo / "workshop.json").write_text(json.dumps({"after_push": {
-            "main_ref": MAIN_REF, "close_ticket": absent, "wait_ticket": absent}}), encoding="utf-8")
-        path = self.worktree("one")
+        settings = json.loads((self.repo / "workshop.json").read_text(encoding="utf-8"))
+        settings["ticket_life"].update(read_command=absent, write_command=absent)
+        (self.repo / "workshop.json").write_text(json.dumps(settings), encoding="utf-8")
         run = self.step("one")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertTrue(self.pushed("one"))
+        self.assertTrue(self.pushed(tip))
         self.assertFalse(path.exists())
-        self.assertIn("not started", run.stdout)
+        self.assertIn("ticket: ABC-1: not updated (tracker not reachable)", run.stdout)
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
 
     def test_a_failed_ending_keeps_the_code_of_the_push(self):
         self.worktree("one")
-        run = self.step("one", "BROKEN-1")
+        tip = self.git(self.repo, "rev-parse", "one").strip()
+        # The real push, then an ending that fails as a whole.
+        tools = self.repo / "tools"
+        (tools / "after_push.py").rename(tools / "after_push_real.py")
+        (tools / "after_push.py").write_text(
+            "import runpy, sys\nfrom pathlib import Path\nif sys.argv[1] == 'done':\n    sys.exit(3)\n"
+            "runpy.run_path(str(Path(__file__).with_name('after_push_real.py')), run_name='__main__')\n", encoding="utf-8")
+        run = self.step("one")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("warning", run.stdout)
+        self.assertTrue(self.pushed(tip))
+        # A whole line: the echo of the trap command holds the word "warning" too.
+        self.assertIn("warning: end of push not done", run.stdout.splitlines())
 
 
 class Destination(Case):
     step, step_path, run_step, pushed = Body.step, Body.step_path, Body.run_step, Body.pushed
-
-    def head(self, remote, branch):
-        return self.git(self.base / remote, "rev-parse", branch).strip()
 
     def test_the_push_goes_where_main_ref_says(self):
         self.git(self.base, "init", "--quiet", "--bare", "other.git")
@@ -384,16 +473,18 @@ class Destination(Case):
         settings.write_text(settings.read_text(encoding="utf-8").replace(MAIN_REF, "refs/remotes/upstream/trunk"), encoding="utf-8")
         before = self.head("remote.git", "main")
         path = self.worktree("one")
+        tip = self.git(self.repo, "rev-parse", "one").strip()
         run = self.step("one")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(self.head("other.git", "trunk"), self.git(self.repo, "rev-parse", "one").strip())
+        self.assertEqual(self.head("other.git", "trunk"), tip)
         self.assertEqual(self.head("remote.git", "main"), before)
         self.assertFalse(path.exists(), run.stdout)
 
     def test_a_main_ref_that_names_no_remote_branch_pushes_nothing(self):
+        self.use_tracker()
         before = self.head("remote.git", "main")
         settings = self.repo / "workshop.json"
-        self.worktree("one")
+        self.worktree("one", message=ON_MAIN_OF_ONE)
         for wrong in ("refs/heads/main", "refs/remotes/nowhere/main"):
             with self.subTest(main_ref=wrong):
                 text = json.loads(settings.read_text(encoding="utf-8"))
@@ -402,16 +493,20 @@ class Destination(Case):
                 run = self.step("one")
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertEqual(self.head("remote.git", "main"), before)
+                self.assertEqual(self.written(), [])
                 self.assertEqual(self.calls(), [])
 
     def test_a_commit_added_after_the_review_is_not_pushed(self):
-        path = self.worktree("one")
+        self.use_tracker()
+        path = self.worktree("one", message=ON_MAIN_OF_ONE)
         tip = self.git(self.repo, "rev-parse", "one").strip()
         self.commit(path, "later")
         run = self.step("one", tip=tip)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(self.head("remote.git", "main"), tip)
         self.assertTrue(path.exists())
+        # A part of the work is left on the branch: no "On main" comment, nothing else written.
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
 
     def test_a_tip_that_is_not_of_the_branch_pushes_nothing(self):
@@ -454,6 +549,7 @@ class Simulated(Case):
             "container_filters": ["example-"], "container_label": "example", "rehearsal_script": "example_rehearsal.sh",
             "clearance_tool": "clearance.py", "image_file": "compose.yaml", "throwaway_server": "example-server"}
         (self.repo / "workshop.json").write_text(json.dumps(settings), encoding="utf-8")
+        self.use_tracker()
         self.worktree("one")
 
     def ready(self, verdict, **values):
@@ -464,11 +560,13 @@ class Simulated(Case):
         refused = self.ready(1)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("contrôle revue : rouge (clearance non admise", refused.stdout)
+        self.assertEqual(self.written(), [])
         self.assertEqual(self.calls(), [])
         admitted = self.ready(0)
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
         self.assertIn("contrôle revue : vert (clearance admise)", admitted.stdout)
-        self.assertEqual(self.calls(), ["wait ABC-1"])
+        self.assertEqual((self.ticket()["status"], self.ticket()["state"]), ("Waiting", "open"))
+        self.assertEqual(self.calls(), [])
 
     def test_the_simulation_alone_is_red_without_a_tip(self):
         path = self.step_path("one", tip="")

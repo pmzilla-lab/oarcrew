@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parents[2]
-STATED = re.compile(r"(?:[Tt]ested|tried) with (?:Python (\d+\.\d+)|the Python version)")
+STATED = re.compile(r"Python (\d+\.\d+) required")
 
 
 class PythonVersion(unittest.TestCase):
@@ -14,6 +14,7 @@ class PythonVersion(unittest.TestCase):
             with self.subTest(file=name):
                 found = STATED.findall((WORKSHOP / name).read_text(encoding="utf-8"))
                 self.assertEqual(found, ["3.15"] * count)
+                self.assertNotIn("3.14", (WORKSHOP / name).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

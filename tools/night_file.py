@@ -25,7 +25,7 @@ Huit sections :
   mesures        les worktrees ouverts et leur âge en jours (date d'auteur du premier commit propre à la branche ; la voie vient du compagnon backlog, sinon « voie non lue » ; un besoin plus vieux que les jours de sa
                  voie est proposé au redécoupage, sans blocage ; l'arbre run/ n'est pas un worktree ouvert), et, par fusion de main, l'écart premier -> dernier commit propre en date d'auteur (temps écoulé, pas une charge) ;
   délais         par fusion de code de la plage, la fusion de la spec de son change, son premier commit propre et sa fusion, les trois délais en heures avec une décimale (un délai négatif garde son signe), les
-                 médianes, le nombre de fusions sans change rattaché ; le calcul est celui de tools/delais_livraison.py ; Git en échec : section impossible et code 1 ;
+                 médianes, le nombre de fusions sans change rattaché ; le calcul est celui de tools/delivery_lead_times.py ; Git en échec : section impossible et code 1 ;
   nuit du trunk  la nuit du jour de la fin de la plage, lue dans le dossier de données (nuit/mesure.tsv) et dans la dernière ligne de la preuve lourde dont la fin tombe dans la plage : verdict, suites rouges et les
                  comptes de la mesure (nuit_trunk.lignes_matin), puis les lignes du compagnon echappements ; une ligne fausse de la preuve lourde qui peut être de la plage rend la section illisible, sans verdict ;
   chemin de poussée   la durée du chemin de poussée sur les sept jours finissant au jour de la fin de la plage : par relevé <arbre>.json, la durée du passage, plus, quand le journal des poussées porte une ligne de
@@ -69,7 +69,7 @@ from zoneinfo import ZoneInfo
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab_paths  # noqa: E402
-import delais_livraison  # noqa: E402
+import delivery_lead_times  # noqa: E402
 import night_settings  # noqa: E402
 import nuit_trunk  # noqa: E402
 from night_file_messages import CATALOGS  # noqa: E402
@@ -167,7 +167,7 @@ def dans(plage, ts):
 # --- sections ---------------------------------------------------------------------------------------------------------------------
 
 def merges_section(ws, plage, t):
-    code, sortie = delais_livraison.git(ws, "log", "refs/heads/main", "--merges", "--first-parent", GIT_FUSIONS_FORMAT)
+    code, sortie = delivery_lead_times.git(ws, "log", "refs/heads/main", "--merges", "--first-parent", GIT_FUSIONS_FORMAT)
     if code != 0:
         raise Impossible("Git")
     lignes = []
@@ -310,7 +310,7 @@ BRANCHE_DE_FUSION = re.compile(r"^Merge branch '([^']+)'")
 def fusions_detaillees(ws, plage):
     """Les fusions de main (premier parent) dans la plage : [(heure, sommet, branche ou None, premier commit propre, dernier commit propre)], les dates d'auteur (%at) en secondes ; None quand Git échoue.
     Les commits propres d'une fusion sont ceux de son second parent absents de son premier (M^1..M^2) ; une fusion sans second parent n'est pas une fusion de branche."""
-    code, sortie = delais_livraison.git(ws, "log", "refs/heads/main", "--first-parent", "--format=%H%x1f%ct%x1f%P%x1f%s")
+    code, sortie = delivery_lead_times.git(ws, "log", "refs/heads/main", "--first-parent", "--format=%H%x1f%ct%x1f%P%x1f%s")
     if code != 0:
         return None
     fusions = []
@@ -319,7 +319,7 @@ def fusions_detaillees(ws, plage):
         if len(champs) != 4 or not champs[1].isdigit() or len(champs[2].split()) < 2 or not dans(plage, int(champs[1])):
             continue
         parents = champs[2].split()
-        c, dates = delais_livraison.git(ws, "log", "--format=%at", f"{parents[0]}..{parents[1]}")
+        c, dates = delivery_lead_times.git(ws, "log", "--format=%at", f"{parents[0]}..{parents[1]}")
         if c != 0:
             return None
         ats = [int(x) for x in dates.split() if x.isdigit()]
@@ -358,7 +358,7 @@ def redecoupage_propose(voie, age_jours):
 
 def worktrees_ouverts(ws, run=None):
     """[(branche, premier commit propre en secondes ou None)] des worktrees ouverts hors main (sans tête détachée, hors l'arbre run/) ; None quand Git échoue."""
-    code, sortie = delais_livraison.git(ws, "worktree", "list", "--porcelain")
+    code, sortie = delivery_lead_times.git(ws, "worktree", "list", "--porcelain")
     if code != 0:
         return None
     run_resolu = Path(run).resolve() if run else None
@@ -372,7 +372,7 @@ def worktrees_ouverts(ws, run=None):
     for b in branches:
         if b == "main":
             continue
-        c, dates = delais_livraison.git(ws, "log", "--format=%at", f"refs/heads/main..refs/heads/{b}")
+        c, dates = delivery_lead_times.git(ws, "log", "--format=%at", f"refs/heads/main..refs/heads/{b}")
         if c != 0:
             return None
         ats = [int(x) for x in dates.split() if x.isdigit()]
@@ -432,11 +432,11 @@ def baseline_section(ws, plage, t):
 # --- assemblage -------------------------------------------------------------------------------------------------------------------
 
 def section_delais(ws, plage, t):
-    """La section « Délais de bout en bout » : ne fait que formater delais_livraison.delais ; Git en échec : section impossible et code 1 (le reste du dossier est produit)."""
+    """La section « Délais de bout en bout » : ne fait que formater delivery_lead_times.delais ; Git en échec : section impossible et code 1 (le reste du dossier est produit)."""
     entete = [t("delays_h"), ""]
     try:
-        d = delais_livraison.delais(ws, plage)
-    except delais_livraison.DelaisImpossible:
+        d = delivery_lead_times.delais(ws, plage)
+    except delivery_lead_times.DelaisImpossible:
         return entete + [t("impossible_section", source=t("delays_src"), detail=t("src_git")), ""], True
     lignes = []
     for m in d["fusions"]:
@@ -676,7 +676,7 @@ def verifier_sortie(chemin, t):
         raise Usage("sortie_dossier")
     if not cible.parent.is_dir():
         raise Usage("sortie_parent")
-    code, _ = delais_livraison.git(cible.parent, "rev-parse", "--git-dir")
+    code, _ = delivery_lead_times.git(cible.parent, "rev-parse", "--git-dir")
     if code != 128:   # 128 : « pas un dépôt » ; 0 : dans un dépôt ; 127 : Git ne tourne pas, on ne peut pas l'établir : refus
         raise Usage("sortie_depot")
     return cible

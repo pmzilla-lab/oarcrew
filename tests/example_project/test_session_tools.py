@@ -61,7 +61,7 @@ class SessionToolsInANewProject(unittest.TestCase):
 
     def test_inventory_of_one_component(self):
         own = self.own_tools("composants.py", "composants.py.lock")
-        shutil.copyfile(TESTS / "composants" / "invented_components_project.py", own / "components_project.py")
+        shutil.copyfile(TESTS / "components" / "invented_components_project.py", own / "components_project.py")
         self.add("shop/.node-version", "24.1.0\n")
         self.add("docs/components.yaml", INVENTORY)
         printed = self.lines(self.python_tool(own / "composants.py", "inventory", "--root", self.project), 0)

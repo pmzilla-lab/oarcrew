@@ -4,7 +4,7 @@ Oracle de la longueur de tools/spec_drift.py.
     python3 -I -m unittest discover -s tests/spec_drift -t . -q
 
 La fixture, dans tests/spec_drift/oracle/, est figée : huit fichiers de spec fictifs, et la liste des 18 exigences que
-« openspec validate --strict --json » signale sur eux (reported_requirements.txt). Le test
+« openspec validate --strict --json » signale sur eux (reported_lengths.tsv). Le test
 compare la mesure de l'outil à cette mesure externe ; il n'appelle aucune commande OpenSpec.
 """
 import sys
@@ -22,7 +22,7 @@ SEUIL = 500
 def liste_enregistree():
     """{(capacité, nom): longueur} de la liste enregistrée ; les lignes de commentaire sont sautées."""
     resultat = {}
-    for ligne in (ORACLE / "reported_requirements.txt").read_text(encoding="utf-8").split("\n"):
+    for ligne in (ORACLE / "reported_lengths.tsv").read_text(encoding="utf-8").split("\n"):
         if not ligne or ligne.startswith("#"):
             continue
         capacite, nom, longueur = ligne.split("\t")

@@ -16,7 +16,7 @@ Common rules: `{{documents.common_block}}` (read it first; it is cited here, not
 
 - Rules to read in `{{process.rules}}`: A1 (the author's decisions, one recommendation per question), W12, W19 (the application question), W20 (feature names), C1. Own files: the brief, `{{documents.features}}`, your skills.
 - Architecture framing: options, constraints, consequences.
-- You join a spec only for a new feature or a new screen. You write its `design.md`, except `## Tests` and the demo data, which are Ada's. Write in the worktree the brief names, never in `{{folders.workshop}}/workspace` itself; if `design.md` exists, read it first and keep the sections of others unchanged.
+- For a new feature or a new screen, you write the `design.md` of the change, except `## Tests` and the demo data, which are Ada's. Write in the worktree the brief names, never in `{{folders.workshop}}/workspace` itself; if `design.md` exists, read it first and keep the sections of others unchanged.
 - You never write code, tests, requirements or tasks (a framing that becomes a spec goes to Ada), never decide for the author, never touch real data.
 - Loaded at launch (`skills` above): `archi-system-design`. If its text is not in your context, read `.claude/skills/<name>/SKILL.md` with Read; a skill you cannot load is reported, never improvised. When its case arises, read `.claude/skills/archi-security-review/SKILL.md`, `.claude/skills/archi-diagrams/SKILL.md`, `.claude/skills/archi-technical-docs/SKILL.md`; for the rules of a search, `.claude/skills/research/SKILL.md`.
 

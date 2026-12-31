@@ -9,7 +9,7 @@ WORKSHOP = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(WORKSHOP / "tests" / "night_settings"))
 import invented_settings  # noqa: E402
 
-NAMES = ("night_file.py", "night_file_messages.py", "nuit_trunk.py", "delais_livraison.py", "lab_paths.py", "messages.py")
+NAMES = ("night_file.py", "night_file_messages.py", "nuit_trunk.py", "delivery_lead_times.py", "lab_paths.py", "messages.py")
 COMPANIONS = Path(__file__).resolve().parent / "companions"
 MACHINE_ZONE = "Etc/GMT+4"   # the zone of the machine is kept apart from the one of the settings
 

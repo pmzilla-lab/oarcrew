@@ -36,6 +36,8 @@ from pathlib import Path
 
 EXIT_CONFIG = 78
 GIT_TIMEOUT = 5
+# A hook gives these to its children: the search for the content folder must follow the location of the code, never the caller.
+GIT_REDIRECTIONS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
 FOLDERS = ("content", "data", "backups", "run", "context", "worktrees", "pinned")
 WRITTEN_BY_SHELL = frozenset("LAB_" + name for name in (
@@ -181,7 +183,8 @@ def code_root(file: str | os.PathLike | None = None) -> Path:
 def _git_common_parent(code: Path) -> Path | None:
     try:
         result = subprocess.run(["git", "-C", str(code), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                                capture_output=True, text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+                                capture_output=True, text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL,
+                                env={name: value for name, value in os.environ.items() if name not in GIT_REDIRECTIONS})
     except (OSError, subprocess.SubprocessError):
         return None
     lines = result.stdout.splitlines()

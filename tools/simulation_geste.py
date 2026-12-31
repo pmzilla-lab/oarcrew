@@ -62,7 +62,7 @@ from pathlib import Path
 MARQUEUR = "# modele-geste v1"
 MARQUEUR_CORPS = "# ===== CORPS DU FICHIER ====="
 MARQUEUR_BLOC = "# ===== DEBUT DU BLOC ====="
-FONCTIONS_DU_BLOC = frozenset({"faire", "masquer", "masquer_ou_arreter", "arreter", "connues", "ecrire", "fin", "step_list_ok", "play_steps"})   # le corps ne les redéfinit pas
+FONCTIONS_DU_BLOC = frozenset({"faire", "masquer", "masquer_ou_arreter", "arreter", "connues", "ecrire", "fin", "record_launch", "step_list_ok", "play_steps"})   # le corps ne les redéfinit pas
 _NOM_DU_BLOC = r"(?<![\w-])(?:" + "|".join(sorted(FONCTIONS_DU_BLOC)) + r")(?![\w-])"
 REDEFINITION = re.compile(   # où que ce soit dans la ligne : « nom() », « a nom () », « function nom », « functions[nom]= »
     _NOM_DU_BLOC + r"(?:\s+[\w-]+)*\s*\(\s*\)" + r"|(?<![\w-])function\s[^{;]*?" + _NOM_DU_BLOC + r"|functions\[\s*[\"']?" + _NOM_DU_BLOC + r"[\"']?\s*\]\+?=")

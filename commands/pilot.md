@@ -6,7 +6,7 @@ allowed-tools: Bash(uv run tools/pilot.py status:*), Bash(uv run tools/pilot.py 
 
 Show the state of the parallel sessions.
 
-Language: this command is written in English, but serve the user in THEIR language (French by default when their request is in French). Translate the labels of the tool's lines for display; branches, commands and paths stay as they are.
+Language: this command is written in English; serve the user in the language of `user.language` (`workshop.json`); when it is absent, answer in the language of the request and write files in English. Translate the labels of the tool's lines for display; branches, commands and paths stay as they are.
 
 This command reads and presents. It never launches, finishes, removes or writes anything.
 
@@ -14,7 +14,7 @@ If the key `process.rules` or its file `{{process.rules}}` is missing: stop, say
 
 ## 1. Read
 
-1. Run `uv run tools/pilot.py status`. The tool prints English lines (add `--language fr` only if the user asks for French output): a header with the number of worktrees, one line per worktree with the fields folder, branch, link (`R-<n>`, `change <name>` and its feature, or a dash), state, commits ahead of and behind `main`, age of the last commit, `busy` / `free` / `unknown` (a process has its current folder there, none, or the listing is impossible), `merged, to remove`, and the one-line handoff note; then the workspace line, the finish lock line and the run tree line.
+1. Run `uv run tools/pilot.py status`. The tool prints English lines (add `--language fr` only when `user.language` is `fr` or the user asks for that output): a header with the number of worktrees, one line per worktree with the fields folder, branch, link (`R-<n>`, `change <name>` and its feature, or a dash), state, commits ahead of and behind `main`, age of the last commit, `busy` / `free` / `unknown` (a process has its current folder there, none, or the listing is impossible), `merged, to remove`, and the one-line handoff note; then the workspace line, the finish lock line and the run tree line.
 2. If the status exits 3, say the command runs inside a clone of the repository and stop.
 3. When the user asks whether tests or commits may run now, run `uv run tools/pilot.py freeze --check` (exit 0 free, exit 4 a finish is running) and say which.
 4. Run `uv run tools/pilot.py gestes` (read-only; it is not pre-approved, so the user approves it at the permission prompt) and show the pending gestures it prints after the worktree lines; on exit 9 (the gesture queue file is missing, unreadable or has no pending section), say so in one line and go on.

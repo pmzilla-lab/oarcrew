@@ -125,7 +125,7 @@ _lp_git_common() {
   _lp_tmp=$(mktemp "${TMPDIR:-/tmp}/lab_paths.XXXXXX") || return 1
   # The background task writes the exit code of git itself (line "rc=N" at the end): the code given by wait is wrong under zsh when
   # the task was already reaped. A task killed by the time limit leaves no rc line, hence a failure.
-  { { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null; printf 'rc=%s\n' "$?"; } >"$_lp_tmp" & } 2>/dev/null
+  { { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null; printf 'rc=%s\n' "$?"; } >"$_lp_tmp" & } 2>/dev/null
   _lp_pid=$!
   { ( sleep 5; pkill -P "$_lp_pid"; kill "$_lp_pid" ) >/dev/null 2>&1 & } 2>/dev/null
   _lp_guard=$!

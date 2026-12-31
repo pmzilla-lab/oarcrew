@@ -126,6 +126,36 @@ class Settings(unittest.TestCase):
                 self.optional()
             self.assertEqual(str(raised.exception), "workshop.json is a link")
 
+    def test_texts_replace_their_default_one_by_one_and_refuse_an_unknown_name_or_an_empty_text(self):
+        default = {"code": "Code", "waiting": "Waiting"}
+
+        self.assertTrue(hasattr(workshop_settings, "read_texts"), "workshop_settings.read_texts is missing")
+
+        def texts():
+            return workshop_settings.read_texts(self.root, "tools", "names", default)
+
+        for text, expected in (("{}", default), ('{"tools": {}}', default), ('{"tools": {"names": {}}}', default),
+                               ('{"tools": {"names": {"waiting": "On hold"}}}', {"code": "Code", "waiting": "On hold"})):
+            with self.subTest(text=text):
+                self.put(text)
+                self.assertEqual(texts(), expected)
+        self.assertEqual(default, {"code": "Code", "waiting": "Waiting"})
+        where = "workshop.json: setting tools.names"
+        cases = (
+            ('{"tools": {"names": {"wating": "On hold"}}}', f"{where}: unknown name wating"),
+            ('{"tools": {"names": {"waiting": ""}}}', f"{where}.waiting: a non-empty text is expected"),
+            ('{"tools": {"names": {"waiting": "  "}}}', f"{where}.waiting: a non-empty text is expected"),
+            ('{"tools": {"names": {"waiting": 3}}}', f"{where}.waiting: a non-empty text is expected"),
+            ('{"tools": {"names": ["waiting"]}}', f"{where} has an unexpected type"),
+            ('{"tools": 3}', "workshop.json: section tools has an unexpected type"),
+        )
+        for text, message in cases:
+            with self.subTest(text=text):
+                self.put(text)
+                with self.assertRaises(workshop_settings.SettingsError) as raised:
+                    texts()
+                self.assertEqual(str(raised.exception), message)
+
     def test_unknown_keys_are_ignored(self):
         self.put('{"later": {"x": 1}, "launcher": {"name": "a", "later": 2}}')
         self.assertEqual(self.read(), "a")

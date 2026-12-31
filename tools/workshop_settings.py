@@ -6,6 +6,7 @@ whose text names the file or the key, and the caller stops before writing anythi
 out is read by `read_optional`, with the default of the caller. Unknown keys are ignored. A link in
 place of the file and a key written twice are refused: the reviewed file must hold the values that apply. The caller chooses `root`
 (the launcher never takes it from the tree it judges) and checks that a value makes sense for it: an empty list is returned as is.
+An object of texts, such as the names of the ticket statuses, is read by `read_texts`.
 The one list of objects, the declared suites of the simple launcher, is read by `suites`, which checks it in full.
 """
 from __future__ import annotations
@@ -58,6 +59,28 @@ def read_optional(root, section, key, kind, default):
     if not isinstance(values, dict):
         raise SettingsError(f"{NAME}: section {section} has an unexpected type")
     return _typed(values[key], section, key, kind) if key in values else default
+
+
+def read_texts(root, section, key, default):
+    """An object of texts, each name of `default` replaced alone; an unknown name or an empty text is refused.
+
+    `default` gives every name the setting may hold, and the texts that apply when it is absent.
+    """
+    content = _content(root)
+    values = content.get(section, {})
+    if not isinstance(values, dict):
+        raise SettingsError(f"{NAME}: section {section} has an unexpected type")
+    if key not in values:
+        return dict(default)
+    texts = values[key]
+    if not isinstance(texts, dict):
+        raise SettingsError(f"{NAME}: setting {section}.{key} has an unexpected type")
+    for name, text in texts.items():
+        if name not in default:
+            raise SettingsError(f"{NAME}: setting {section}.{key}: unknown name {name}")
+        if not isinstance(text, str) or not text.strip():
+            raise SettingsError(f"{NAME}: setting {section}.{key}.{name}: a non-empty text is expected")
+    return {**default, **texts}
 
 
 def keys(root, section):

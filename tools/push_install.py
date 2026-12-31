@@ -2,11 +2,10 @@
 """The owner's step: lay push_workshop.py in a folder of its own, switched off, then switch it on. Refused inside a session.
 
     python3 -I -B tools/push_install.py lay <folder> --settings F --suites F --hook F --known-hosts F [--control F ...]
-    python3 -I -B tools/push_install.py activate <folder> --review F --release-published
+    python3 -I -B tools/push_install.py activate <folder> --review F
 
 `lay` refuses an existing folder. `--control` names every file of the control tool that the command runs: each gets a fingerprint.
-`activate` asks for a passed review naming the commit of this repository whose command is the installed one, and for the owner's word
-that the awaited release is published: that last condition is declared by the owner, not proven here. Codes: 0 done, 95 refused.
+`activate` asks for a passed review naming the commit of this repository whose command is the installed one. Codes: 0 done, 95 refused.
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import push_workshop as push  # noqa: E402
 
-TOOLS = ("push_workshop.py", "run_suites.sh", "suite_engine.sh", "workshop_settings.py")
+TOOLS = ("push_workshop.py", "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py")
 
 
 class Refused(Exception):
@@ -61,8 +60,6 @@ def lay(args):
 def activate(args):
     folder = Path(args.folder).resolve()
     recorded = push.check_fingerprints(folder)
-    if not args.release_published:
-        raise Refused("missing condition: expected publication not declared")
     header = [line.strip().strip("`") for line in Path(args.review).read_text(encoding="utf-8").splitlines()] if args.review else []
     header = [line for line in header if line.startswith("revue :")]
     fields = dict(p.strip().split("=", 1) for p in header[0].split(";") if "=" in p) if header else {}
@@ -94,7 +91,6 @@ def main(argv):
     activating = steps.add_parser("activate")
     activating.add_argument("folder")
     activating.add_argument("--review")
-    activating.add_argument("--release-published", action="store_true")
     args = parser.parse_args(argv)
     try:
         if "CLAUDECODE" in os.environ:

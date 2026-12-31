@@ -9,7 +9,7 @@ Implement the OpenSpec change: $ARGUMENTS
 
 Recommended model: frame and specify on Opus, then `/model sonnet` in the same session to execute while the context is useful (the header sets Sonnet).
 
-Language: this command is written in English, but serve the user in THEIR language (French by default when their request is in French).
+Language: this command is written in English; serve the user in the language of `user.language` (`workshop.json`); when it is absent, answer in the language of the request and write files in English.
 
 If the key `process.rules` or its file `{{process.rules}}` is missing: stop, say the path searched (or the missing key), and the session goes on with its queue. `NOT-SET-<key>` stands for a tool this project has not set in `workshop.json` and is never run nor replaced by another tool: a convenience step that needs it is skipped and named in the final message; a control that needs it (tests, choice of the suites, identifier scan, conversion of the review) counts as NOT PASSED, which is said before the commit is asked for and again at the end, with no push, no publication and no closing; `/next`, `/start`, `/batch` and `/close` stop at once and name every missing queue setting together, "goes on with its queue" not applying to them; a ban that names it stays whole.
 

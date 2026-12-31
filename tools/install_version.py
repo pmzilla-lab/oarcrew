@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
 """Extract one version of this repository, given by its full commit, into a folder named after that commit.
 
-    python3 -I tools/install_version.py <commit> --into <folder> [--from <repository>]
+    python3.15 -I tools/install_version.py <commit> --into <folder> [--from <repository>]
 
 The repository is the one that holds this file; --from names another one, which an installed version needs since it holds no .git.
 Standard library and git only. The content comes from `git archive`, so uncommitted edits are never in a version. The git settings of the
 account that would change it are overridden, and the extracted files are compared with the commit (names, bytes, executable bit): any
 difference is refused. The files are extracted into a partial folder, compared, made read-only, then renamed: the rename is the only step
 that makes a version visible. An installed version is never changed nor deleted. There is no default versions folder. Codes: 0 installed or already installed, 2 usage or malformed commit,
-3 unknown commit or installation impossible.
+3 unknown commit, installation impossible, or a Python other than 3.15.
 """
 from __future__ import annotations
+
+import sys
+
+# Python 3.15 only, checked before anything else is read: an older interpreter must get this refusal, not an error.
+if __name__ == "__main__" and sys.version_info[:2] != (3, 15):
+    print("install_version: Python 3.15 required, found Python %d.%d.%d; nothing was written. Run it with python3.15." % sys.version_info[:3])
+    sys.exit(3)
 
 import hashlib
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 from pathlib import Path
 

@@ -4,26 +4,207 @@ Work tools for a project. The project that uses them names a fixed version of th
 
 - The number is in the file `VERSION`; the commit that writes it is the version. Note that commit in your project, in `workshop.version` at the root: five tools then say whether they are indeed of that version ([The version that ran](#the-version-that-ran)). No tool reads the number.
 - To change version, install the new one ([Install a version](#install-a-version)), change the path `<version>` (its folder), and make again in your project the copies you had made of it:
-  - the tools copied into `tools/`, with the modules copied beside them: `lab_paths`, session relay, pilot, component watch (with its lock), night tools, end of a push (`after_push.py`, its reader and `etapes/corps-poussee.zsh`), simulation of a gesture and assembly of the settings (with their reader and the two templates of `tools/etapes/`); make them writable after the copy, and update their lines of `tests/laid_copies/laid_files.tsv` if you keep that list;
+  - the tools copied into `tools/`, with the modules copied beside them: `lab_paths`, session relay, pilot, component watch (with its lock), night tools, end of a push (`after_push.py`, `ticket_life.py`, their reader and `etapes/corps-poussee.zsh`), simulation of a gesture and assembly of the settings (with their reader and the two templates of `tools/etapes/`); make them writable after the copy, and update their lines of `tests/laid_copies/laid_files.tsv` if you keep that list;
   - the blocks copied from the templates into your own scripts, if they have changed;
   - the sheets: render them again with `install_sheets.py` ([The sheet settings](#the-sheet-settings)).
 
   The settings files you wrote remain yours: do not overwrite them.
 
+## What Oarcrew does
+
+This part is for one person who works alone with Claude Code and has never used Oarcrew. The rest of this page is the reference.
+
+### In short
+
+Oarcrew is a way of working with Claude Code, and the tools that support it. Your own session leads the work (the sheets call it Ulysses). It hands each task to a named agent, and each agent has one job and written limits. A change goes from a need to a short spec, to tests, to code, to a review and to the main branch. Whoever writes a piece of work never reviews it.
+
+Words used below:
+
+- **Push envelope**: a program you write, the only way a session may push; Oarcrew delivers none.
+- **Sensitive path**: a part of your project whose change Argus reviews before the push; you list them.
+- **Protective suites**: tests run at every push.
+- **Suite selector**: your script that picks the tests a change needs.
+- **Review converter**: your script that turns Argus's review into the record the envelope reads.
+- **Green pass**: a full test run on main that ends green.
+- **Gesture**: a command only you can run.
+
+**What it does**
+
+- Gives you 13 agent sheets, 7 commands, skills and a block of common rules, as templates that you fill with your project's settings.
+- Has the spec written and challenged before the code, and the tests written from the spec before the code.
+- Asks you about your objectives, your protections, your new features, real data, `.claude/` and `CLAUDE.md`, each with a recommendation. It settles every other question with its recommendation and records it in a decision register for you to reread.
+- Gives you tools to run your tests, watch specs that moved, move your tickets, try a script before you launch it, hand a session over to the next, and publish a version.
+
+**What it does not do**
+
+- It does not adapt the models to your project: it delivers a model of each document the settings name, of `workshop.json` and of the cited sections of `CLAUDE.md`, copies the missing ones when you ask, and never overwrites a file you have. It does not write your test command, your ticket commands or your push tool (see [What you cannot do without writing files](#what-you-cannot-do-without-writing-files)).
+- It does not schedule anything. A night run or a scheduled departure starts from a task that you schedule.
+- It does not replace your judgement on objectives, real data, secrets or publication.
+- Its guards protect against errors and accidents, not against a malicious session or agent.
+- It works with Claude Code only. It is an early version: see the [Status](../README.md#status) section for the tools that no real project has used yet.
+
+**What it asks of you**
+
+- Have Claude Code, Git, [OpenSpec](https://github.com/Fission-AI/OpenSpec) and Python 3.15 (the install refuses another version); to run your tests with Oarcrew, a Mac or a Unix with `/bin/bash`.
+- Install a version, have the models of `workshop.json` and of your documents copied into your project (`install_sheets.py --lay`), adapt them, render the sheets and copy them ([the commands](#the-documents-the-settings-name)).
+- Run `--lay instructions` yourself, in a terminal: inside a session the install does not create `CLAUDE.md` and prints the command instead.
+- Tell your session that it is Ulysses, and where your process rules are. No command does it for you.
+- Validate specs, and answer the questions that are yours.
+- Do yourself what is reserved to you: secrets, real data, `.claude/` outside the sheets, commands and skills, `CLAUDE.md`, publication (unless you turn on the [scheduled departure](#the-scheduled-departure)), and the push when your project has no push envelope.
+
+### The path
+
+Ten steps. The hexagons are yours. Framing is for a new feature or a new screen.
+
+```mermaid
+flowchart TD
+    S1["1. Batch<br/>Ulysses takes the next need from one ordered queue"] --> S2["2. Framing<br/>Nestor, Telemachus, Iris"]
+    S2 --> S3["3. Spec<br/>Ada; Nausicaa and Epeios for a new feature or screen"]
+    S3 --> S4["4. Review and approval<br/>Athena, Penelope, Themis; Argus on request"]
+    S4 --> S5["5. Ready<br/>spec valid, answers given"]
+    S5 --> S6["6. Tests and code<br/>Penelope, Athena checks the tests, Eumaeus"]
+    S6 --> S7["7. Checks before push<br/>your tests; Argus on a sensitive path"]
+    S7 --> S8["8. Push<br/>Janus through your push envelope"]
+    S8 --> S9["9. Full run and morning<br/>your task; Janus, Argus, Iris"]
+    S9 --> S10["10. Delivery<br/>Calliope; Argus audits before a release"]
+    Y1{{"You: the order of the queue and the releases"}} -.-> S1
+    Y2{{"You: any new feature"}} -.-> S2
+    Y3{{"You: the direction of a new screen"}} -.-> S3
+    Y4{{"You: approve the spec, answer"}} -.-> S4
+    Y8{{"You: the push, if you have no envelope"}} -.-> S8
+    Y9{{"You: read the morning report"}} -.-> S9
+    Y10{{"You: publication, or the scheduled departure you set"}} -.-> S10
+    S9 -. "red: fixed forward" .-> S6
+    S10 -. "next need" .-> S1
+```
+
+### One change from start to end
+
+The need is invented. A community garden has a small script that books plots. It accepts two bookings of the same plot for the same week. The script holds members' contact details, so this project has written its folder in its own list of sensitive paths. The steps below assume that the settings and tools they name are in place.
+
+| Step | Who acts | What is produced | What can stop it |
+|---|---|---|---|
+| Batch (framing is skipped: this is a fix) | You: "two members booked plot 7 for the same week". Ulysses takes it as one ticket | A need, and a ticket if you have a tracker | The question is about your objective or a protection: only the tasks that depend on your answer wait |
+| Framing: skipped, this is a fix, not a new feature or screen | No one | Nothing | Nothing |
+| Branch | Your worktree script, or you | One branch and one worktree for the need, spec included | 5 worktrees already open (the default of `worktrees.limit`): the session reads the limit, no tool blocks a sixth |
+| Spec | Ada | `openspec/changes/<change>/`: proposal, tasks, the cases to cover (same week, overlapping weeks, cancelled booking), delta specs | `openspec validate --strict` fails |
+| Review and approval | Athena reviews the spec; Penelope walks each case against the existing code | A verdict with objections; the cases sent back to Ada | A blocking objection, or a case the code contradicts |
+| Your decision | Themis brings it, you decide | Your yes on the spec, which says whether a cancelled booking frees the week | No answer: the code does not start |
+| Ready | Ulysses | The spec passes `openspec validate --strict` and your answers are given: code starts in the same branch | A missing answer |
+| Tests | Penelope, then Athena reads them once (sensitive path) | At least one test per scenario, seen failing for the right reason | A scenario that cannot be tested as written goes back to Ada |
+| Code | Eumaeus | The change, staged; the targeted tests green | A test he believes wrong: he says why and stops. He never edits a test |
+| Review | Argus | A review of the exact commit: what is wrong, how he knows, how to check | Any finding at the first round; only a blocking one afterwards |
+| Push | Janus, if your project has a push envelope; otherwise you | The commit on the main branch, with the change already archived (`openspec archive` is in its last commit); with the ticket settings, a comment on the ticket | With an envelope: red tests, no green review for a sensitive path, or the main branch moved |
+| Full run and morning | A task you scheduled; Janus watches it | The list of red suites | Nothing is frozen: a red is fixed forward |
+| Delivery | Calliope; the ticket is closed by the green pass | A line in your README, a draft of release notes | A feature with no name in your feature list: she reports it and does not invent one |
+
+`/implement` follows a spec task by task. With a queue tool, `/next` proposes what fits your time, `/start` opens a job and `/close` archives the change. The other commands are `/batch` (several independent jobs), `/pilot` (state of the parallel sessions) and `/audit` (read-only check of the repository).
+
+### The agents
+
+| Agent | When it steps in | What it may not do |
+|---|---|---|
+| Nestor, product | A new feature or screen: the problem, the scope, the measure | Write code or requirements; decide for you; rank the queue |
+| Telemachus, research | A decision needs what is already known outside | Write code or specs; decide; he has no web tool, the pages come with his brief |
+| Nausicaa, UX | A new feature or screen: flows and screens | Write code or requirements; decide |
+| Epeios, architecture | A new feature or screen: the design | Write code, tests, requirements or tasks; decide |
+| Ada, specs | Every change that needs a spec | Write anywhere but `openspec/`; write code or edit a test |
+| Athena, critic of texts | Before you are asked: spec, plan, process text; the tests of a feature, a new screen or a sensitive path | Rewrite the text, decide or choose between options; review code |
+| Penelope, tester | Walks the cases, then writes all tests before the code | Write product code; change a test to make it pass |
+| Eumaeus, developer | After the tests are red | Write or change a test; touch `.claude/`, `CLAUDE.md` or `openspec/`; push or merge |
+| Argus, code review | Before the push of a sensitive path; reads the changes of `main` after the night run; audit before a release | Correct anything; run commands |
+| Janus, pushes and main | Before and after each push; holds the heavy runs | Push outside your envelope; write a correction or product code |
+| Themis, decisions | Questions that may be yours | Answer in your place; rewrite or delete a line of the register |
+| Iris, surveys | Counts, measures, reads public pages, morning report | Recommend or decide; write code |
+| Calliope, delivery and texts | At each merge; drafts the workshop's texts | Edit anything but the README line and her drafts; invent a feature or a date; run commands |
+
+Themis writes the file of questions, and Iris the morning report, in the language of `user.language` (English when it is absent). Themis expects `o` (yes) or `n` (no) in every language.
+
+### The mechanics
+
+| Mechanism | What it does | What it avoids | What you bring |
+|---|---|---|---|
+| Checks before a push | Your tests for what the change touches, the protective suites, and Argus on a sensitive path | A broken or unreviewed change on main | A suites command that runs before a push, a suite selector, a list of protective suites (or `"none"`), a review converter and your own list of sensitive paths (no setting holds it) |
+| Test launcher `run_suites.sh` | Runs your declared suites; a suite that prints nothing is red | A green that tested nothing and said nothing | Your suites and a script that counts ([models](#run-your-projects-tests)) |
+| Dry run of a script (`simulation_geste.py`) | Tries a script before you launch it | A script that does something else than announced | Its settings ([Simulating a gesture](#simulating-a-gesture-and-assembling-the-settings)) |
+| Night pass | The whole suite on main, apart from the push; reds go to the morning report | Waiting for the whole suite before each push | The task that runs it; Oarcrew gives the [night tools](#the-night-tools) that date and report it |
+| Ticket life | Scripts move the ticket: spec, code, review, waiting, delivered | A tracker updated by memory | A command that reads your tickets and one that writes them ([The life of a ticket](#the-life-of-a-ticket)) |
+| Scheduled departure | A version of your public edition leaves without your typed "y" when six conditions hold: checks green, audit without blocker, empty-folder trial green, announcement made, delay passed (12 hours by default), no stop | A ready version that waits for you to type "y" | Off by default. The scheduled task, the program that reaches you, the trial, the audit file ([details](#the-scheduled-departure)) |
+| Start by the last delivered ticket | Once every ticket of the current release is closed, prepares and announces it; sends nothing. Off by default (`departure.trigger`) | A finished release that nobody announces | The same, plus the commands that read tickets and prepare |
+| Stop a publication | `publish_release.py stop <tag>`, run by anyone, stops the automatic sending of an announced version, and no command lifts it. `publish` with your typed "y" can still send it. Once the version is public, a stop has no effect | A version that leaves on its own against your will | Your word |
+| Stop a piece of work | You name it to Ulysses and give the end of the stop | A task that goes on against your will | Your word |
+
+### The rules that matter
+
+The full text is in the [process rules](process/rules.md).
+
+1. **One role, one agent; no one reviews their own work.** A review gets the diff and the decision, never the author's reasoning (T2).
+2. **Spec, then tests, then code**, in one branch for one need (W1, W12, W24).
+3. **A test is never weakened to pass**; a removed or loosened assertion is reviewed one by one (T4).
+4. **Agents do not decide for you**: your objectives, your protections, your new features (C1, A1).
+5. **No session pushes or merges** outside the push envelope or the publication command of the workshop repository (B1). If you have no envelope, you push.
+6. **A refusal is never worked around** (C1).
+
+### Settings per project
+
+| Where | What it sets | Reference |
+|---|---|---|
+| `workshop.json`: `process`, `documents`, `folders`, `project`, `sandbox` | What the sheets need to be rendered; required, except `documents.audit_checks`, `documents.demo_journey` and `documents.readme_sections` | [The sheet settings](#the-sheet-settings) |
+| `workshop.json`: `tools`, `limits` | Your own tools, reserved commands, closed paths, protective suites, masking threshold; optional | [The optional settings](#the-optional-settings) |
+| `workshop.json`: `launcher` | Your test suites | [Run your project's tests](#run-your-projects-tests) |
+| `workshop.json`: `after_push`, `ticket_life` | Main branch, ticket commands, check of names and secrets | [The life of a ticket](#the-life-of-a-ticket) |
+| `workshop.json`: `user`, `rhythm` | The user's language and rhythm; optional | [The user's settings](#the-users-settings) |
+| `workshop.json`: `worktrees` | Worktrees open at once (5 by default) | [The life of a ticket](#the-life-of-a-ticket) |
+| `tools/night_settings.json` | Hours and files of the night | [The night tools](#the-night-tools) |
+| Settings laid beside the publication script | Publication and scheduled departure | [The scheduled departure](#the-scheduled-departure) |
+
+Other sections of `workshop.json` belong to one tool each; see its section.
+
+### What you cannot do without writing files
+
+Installing, laying the models and rendering is not enough. Some things a new project has to write or adapt itself:
+
+| You want | You write |
+|---|---|
+| Documents and settings that fit your project | Nothing from scratch: `--lay settings`, `--lay documents` and `--lay instructions` copy the models of `workshop.json`, of the documents it names and of `CLAUDE.md`. Adapt them: the feature list model, for one, lists no feature. A file you already have is kept as it is; `--models` names the files and cited sections that are missing, and you add missing sections by hand |
+| Specs | Install [OpenSpec](https://github.com/Fission-AI/OpenSpec) |
+| Your own rules for specs in `openspec/config.yaml` | The file itself: no model of it is delivered yet. No agent or skill that cites it stops without it, but `ada`, `spec-assembly`, `penelope` and `spec-critique` each lose part of their guidance ([details](#the-documents-the-settings-name)) |
+| Tests run by Oarcrew | Your suites and a script that counts the tests |
+| `/next`, `/start`, `/batch`, `/close` | A tracker command, a queue reader and the queue settings; `/start` and `/batch` also need a worktree script. Without them these commands stop at once. `/close` also asks for a suite named `build_edition` |
+| Agents that may close work and have it pushed | A suites command, a suite selector, a list of protective suites (`limits.protective_suites`, or `"none"`), an identifier scan and a review converter. While one is missing, the control counts as not passed: the agents say so, and do not push, publish or close |
+| Janus pushing | A push envelope, and everything in the row above. Without an envelope the push is yours |
+| A review by Argus before a push | The list of your sensitive paths. No setting holds it and Oarcrew delivers none: write it in your copy of the process rules and apply it in your push envelope |
+| The decisions kept for you to reread | A folder outside the repository for the decision register and the file of questions. No setting names it: tell your session where it is |
+| A security opinion from Argus | A quarantined copy of the security audit method ([The sheet settings](#the-sheet-settings)) |
+
+### When something blocks
+
+| You see | Do |
+|---|---|
+| An agent names a missing key or file | Add it to `workshop.json` or create the file, then render the sheets again |
+| "a model exists: see --models" | Run `install_sheets.py <project> --models`, then `--lay` with the word it gives |
+| `--models` reports `sections missing:` | Add those sections to your file by hand: the install never changes a file you have |
+| `--lay instructions` ends with code 4 | You are inside a session: run the printed command in a terminal |
+| The install says Python 3.15 is required | Run it with `python3.15` |
+| A permission refusal | Do not look for another way. Read the message; if it is yours to do, do it yourself |
+| A ticket in Waiting | Answer the question, or do the gesture it names |
+| A red full run | Have it fixed on a new change; do not revert |
+| Anything else | [Known limits](#known-limits) |
+
 ## Install a version
 
-You need Git and Python 3 (tried with Python 3.15 and 3.14; 3.15 is the version written in `.python-version`). Clone the Oarcrew repository, then, from that clone, note the commit to install and install it:
+Python 3.15 required, the version written in `.python-version`; you also need Git. If `python3` is another version, write `python3.15` in the other commands too. Clone the Oarcrew repository, then, from that clone, note the commit to install and install it:
 
     git clone https://github.com/pmzilla-lab/oarcrew oarcrew
     cd oarcrew
     git log -1 --format=%H -- VERSION
-    python3 -I tools/install_version.py <40-character commit> --into "$HOME/oarcrew-versions"
+    python3.15 -I tools/install_version.py <40-character commit> --into "$HOME/oarcrew-versions"
 
 `git log -1 --format=%H -- VERSION` shows the 40-character commit of the most recent version of the clone. The installed version is the folder `<versions folder>/<commit>`, here `$HOME/oarcrew-versions/<commit>`: it is this folder that the rest of this page calls `<version>`. Its files are read-only.
 
 An installed version has no `.git`: to install another one with the tool of an installed version, name the repository (your clone, up to date) with `--from`. The tool applies the Git settings of that repository, filters included: name a repository of your own.
 
-    python3 -I <version>/tools/install_version.py <40-character commit> --into "$HOME/oarcrew-versions" --from <clone>
+    python3.15 -I <version>/tools/install_version.py <40-character commit> --into "$HOME/oarcrew-versions" --from <clone>
 
 Without `--from`, the repository is the one that holds the tool; launched from an installed version, it refuses with code 3. The first version that has `--from` is still installed from a clone.
 
@@ -296,7 +477,7 @@ Copy `pilot.py`, `pilot_messages.py`, `messages.py` and `lab_paths.py` into `too
 | `clock_text(start)` | non-empty text; on failure, the tool writes "unknown time" and keeps its judgement |
 | `freeze_scope(common, now)` | dictionary with `branch`, `start`, `token`, `worktrees` (list), `stale`, `held` (`True` or `False`, never both `True`) |
 | `freezes(common, worktree, token, protected, now, scope)` | `None` (not frozen), or the `scope` received |
-| `note_has_name(text)` | `True` or `False`; raises an error when it cannot judge |
+| `note_has_name(text)` | `True` or `False`; raises an error when it cannot judge, a missing, unreadable or empty list of names included |
 
 Module absent, unreadable or incomplete: code 78. A stop of the module or an answer outside this contract: code 1, never "free".
 
@@ -304,7 +485,7 @@ Module absent, unreadable or incomplete: code 78. A stop of the module or an ans
 
 ## The component watch
 
-Copy `composants.py` and its lock into `tools/`, and write `tools/components_project.py` (model: `tests/composants/invented_components_project.py`):
+Copy `composants.py` and its lock into `tools/`, and write `tools/components_project.py` (model: `tests/components/invented_components_project.py`):
 
 | Names | Type |
 |---|---|
@@ -363,7 +544,7 @@ How to update PyYAML in this project.
 
 ## The night tools
 
-Copy `tools/nuit_trunk.py`, `tools/delais_livraison.py` and `tools/night_settings.py` into the `tools/` folder of your project, then write `tools/night_settings.json` beside them. For the morning measures and the night file, also copy `tools/mesures_auteur.py`, `tools/night_file.py`, their two message modules, `tools/lab_paths.py` (with `tools/hooks/lab_paths.tsv`, see "Saying where your project's folders are") and `tools/messages.py`. Launched from an installed version, which is read-only, they do not find your settings and refuse. The copies keep that mode: after each copy, make them writable (`chmod u+w tools/<file>`), otherwise the copy of the next version fails. Example:
+Copy `tools/nuit_trunk.py`, `tools/delivery_lead_times.py` and `tools/night_settings.py` into the `tools/` folder of your project, then write `tools/night_settings.json` beside them. For the morning measures and the night file, also copy `tools/author_measures.py`, `tools/night_file.py`, their two message modules, `tools/workshop_settings.py`, `tools/lab_paths.py` (with `tools/hooks/lab_paths.tsv`, see "Saying where your project's folders are") and `tools/messages.py`. Launched from an installed version, which is read-only, they do not find your settings and refuse. The copies keep that mode: after each copy, make them writable (`chmod u+w tools/<file>`), otherwise the copy of the next version fails. Example:
 
 ```json
 {
@@ -404,7 +585,7 @@ Both languages of `notes` are mandatory, even in a project that uses only one. T
 Refused settings (file absent, unreadable, a link, duplicate, unknown or missing key, or wrong value) give the place of the first fault, never the value, and no result that depends on it: `nuit_trunk: unreadable source (night_settings.json : deadline)`, code 4.
 
     python3 -I tools/nuit_trunk.py jour-de-nuit --instant 1796936400
-    python3 -I tools/mesures_auteur.py bilan --jour 2026-12-10
+    python3 -I tools/author_measures.py bilan --jour 2026-12-10
     python3 -I tools/night_file.py --from "2026-12-10 21:00" --until "2026-12-11 06:00"
 
 ### The files read
@@ -413,7 +594,7 @@ The locations of `files` are relative: `steps`, `deliveries`, `heavy_proof` and 
 
 | Key | Content |
 |---|---|
-| `steps` | folder of the steps: logs `train-fin-*.log`, `fusions-auto.md`, `.zsh` scripts, answers under `decisions/` |
+| `steps` | folder of the steps: `fusions-auto.md`, `launches.tsv` |
 | `deliveries` | deliveries of the agents: date, agent, branch, review, separated by tabs |
 | `heavy_proof` | heavy proof of the night: a header line that names at least `fin` and `verdict`, then one line per proof (`vert`, `rouge`, `impossible` or `inchangé`) |
 | `night_conf` | configuration of the night |
@@ -438,9 +619,9 @@ Examples under `tests/night_file/companions/`.
 
 The agent sheets, commands and skills of the folders `agents/`, `commands/`, `skills/` and `docs/agents/` are templates: a mark `{{section.key}}` in them holds the place of a setting of `workshop.json`, at the root of your project. `install_sheets.py` fills them:
 
-    python3 -I <version>/tools/install_sheets.py <project> --into <new folder>
-    python3 -I <version>/tools/install_sheets.py <project> --check
-    python3 -I <version>/tools/install_sheets.py <project> --unset
+    python3.15 -I <version>/tools/install_sheets.py <project> --into <new folder>
+    python3.15 -I <version>/tools/install_sheets.py <project> --check
+    python3.15 -I <version>/tools/install_sheets.py <project> --unset
 
 The `color` of a sheet, shown by Claude Code, is the colour of its step in a ticket; an agent added later takes the colour of its step:
 
@@ -455,7 +636,7 @@ The `color` of a sheet, shown by Claude Code, is the colour of its step in a tic
 | Delivery | `purple` | Calliope |
 | Support | `pink` | Themis, Iris |
 
-`--into` writes the filled files into a new folder, outside the project: `.claude/` and the common block. Reread them, then copy them into your project; the tool never writes in the project. `--check` renders again and compares byte by byte with the files of the project: a correction is made in the template or in the setting, never in the laid sheet. Your own sheets are neither touched nor reported.
+`--into` writes the filled files into a new folder, outside the project: `.claude/` and the common block. Reread them, then copy them into your project; `--into`, `--check` and `--unset` never write in the project. `--check` renders again and compares byte by byte with the files of the project: a correction is made in the template or in the setting, never in the laid sheet. Your own sheets are neither touched nor reported.
 
 | Code | Meaning |
 |---|---|
@@ -463,7 +644,7 @@ The `color` of a sheet, shown by Claude Code, is the colour of its step in a tic
 | 1 | `--check`: list of the files that differ or are missing |
 | 2 | usage, or output folder already there or inside the project |
 | 3 | read or write impossible |
-| 78 | settings or templates refused: all the faults at once, nothing written |
+| 78 | settings or templates refused: all the faults at once, nothing written; or a Python other than 3.15 |
 
 ```json
 {"process": {"rules": "docs/process-rules.md"},
@@ -492,7 +673,7 @@ The settings of this table are mandatory; [the optional ones](#the-optional-sett
 | `documents.application_slices` | slices of the application |
 | `documents.consumer_section` | name of the section that `/implement` checks in a proposal: words separated by a space |
 | `folders.workshop` | work folder, outside the repository |
-| `folders.data` | folder of the local data |
+| `folders.data` | folder of the local data, the one your push envelope reads; the review records go to its subfolder `revue-poussee/`. Begin it with `~/`, without a space |
 | `folders.security_method` | folder of the quarantined copy of the security audit method that Argus reads |
 | `folders.local` | local folder of the project, relative, without a space; with five optional settings, the only ones admitted in a list of tools |
 | `project.application` | name and folder of the application |
@@ -506,7 +687,7 @@ Security audit: Argus's sheet asks for a full copy of [cloudflare/security-audit
 
 A mandatory setting that is missing stops the render; an optional one does not, and nothing warns you. List the optional settings that are not filled before you use the sheets:
 
-    python3 -I <version>/tools/install_sheets.py <project> --unset
+    python3.15 -I <version>/tools/install_sheets.py <project> --unset
 
 Limit: a sheet removed from the templates by a new version stays in your project; the tool deletes nothing and does not report it.
 
@@ -516,22 +697,43 @@ If a key or the rules file is missing, the agent stops, says the path searched o
 
 ### The documents the settings name
 
-Each `documents.*` path must be an existing file. Oarcrew delivers two of them; copy each to the path your settings give (here, the paths of the example), from the root of your project:
+Each `documents.*` path must be an existing file, and the sheets cite sections of your project's `CLAUDE.md`. Oarcrew delivers a model of each, and of `workshop.json`. From an empty Git repository to an install that `--check` accepts, with `<project>` the folder of your project and `<version>` the installed version:
 
-    mkdir -p docs
-    cp <version>/docs/process/rules.md docs/process-rules.md
-    cp <version>/docs/process/orchestration.md docs/orchestration.md
-    chmod u+w docs/process-rules.md docs/orchestration.md
+    cd <project>
+    python3.15 -I <version>/tools/install_sheets.py . --lay settings
+    python3.15 -I <version>/tools/install_sheets.py . --lay documents
+    basename <version> > workshop.version
+    printf '.workshop/\n' >> .gitignore
+    python3.15 -I <version>/tools/install_sheets.py . --into ../rendered-sheets
+    cp -Rn ../rendered-sheets/. .
+    python3.15 -I <version>/tools/install_sheets.py . --check
+    python3.15 -I <version>/tools/install_sheets.py . --lay instructions
 
-The first is the path of `process.rules`, the second of `documents.orchestration`. Do not create them empty: the render accepts an empty file, and the sheets then cite rules that are not there.
+Run it in a terminal. `../rendered-sheets` must not exist yet; reread what it holds before you copy it. `cp -n` overwrites nothing. In a Claude Code session the last command writes nothing, ends with code 4 and prints the command to run in a terminal: `CLAUDE.md` is your own gesture, and everything else is already done.
 
-On the push, read the two copies together. The orchestration file is the one of Oarcrew's own repository: "this workshop" there is not your project, and "there is no push envelope here" does not speak of yours. In your project, rules B1 and TD1 apply: no session pushes, except through a push envelope held by Janus (`tools.push_envelope`, optional). Without one, the push is your own gesture.
+On a project that exists already, ask first what is missing, including the cited sections your files lack; it writes nothing:
 
-Known limits of this early version:
+    python3.15 -I <version>/tools/install_sheets.py <project> --models
 
-- Oarcrew delivers no model of the other documents (`features`, `test_strategy`, `installation`, `front_checklist`, `application_slices`): you write them.
-- The delivered orchestration file is short: the sections the sheets cite in it do not exist, and a step that needs one of them is not run.
-- The sheets and commands cite sections of your project's `CLAUDE.md`, such as "Commands the user alone runs", "Closed and readable paths" and "Confidentiality". No step creates them and no model is delivered: you write them.
+| Command | Writes | Codes |
+|---|---|---|
+| `--models` | nothing | 0 nothing missing, 1 a file or a cited section is missing, or a document is a link, a folder or outside the project |
+| `--lay settings` | `workshop.json`, if absent | 0 |
+| `--lay documents` | the missing documents that your settings name | 0 |
+| `--lay instructions` | `CLAUDE.md`, and `<application>/CLAUDE.md` when that folder exists, each if absent | 0, or 4 inside a session |
+
+Each also answers 2 (usage, or project folder absent), 3 (read or write impossible; files already laid stay and a second run finishes) or 78 (settings or a place refused, or a Python other than 3.15; nothing written). A file, folder or link that already bears a name is never touched. A missing document is not laid into `.claude`, `.git` or `tools`, under the name of an instruction file, outside a `.md` name, behind a linked folder, or at the same path as another missing document. A refused `--into`, `--check` or `--unset` says "a model exists" on the line of a missing mandatory document; for your own checks of `/audit` (`documents.audit_checks`) and for `CLAUDE.md`, only `--models` and this page say so.
+
+The laid documents are models: adapt them to your project. They belong to you, and a new version never updates them. A project that kept the short orchestration file of version 2.0.2 replaces it by hand with the model (`--models` names the sections it lacks). The process rules describe guards that a new project does not have: without a push envelope held by Janus (`tools.push_envelope`), no session pushes (except through the publication command of rule B1, which serves the private workshop repository and refuses a public one) and the push is your own gesture.
+
+Scripts stay optional: no model is delivered for the `tools.*` settings. Without them, a convenience step is skipped, a control that needs one counts as not passed, and `/next`, `/start`, `/batch` and `/close` stop and name what is missing.
+
+No model of `openspec/config.yaml` is delivered yet. Four texts cite it, and none of them stops when it is absent:
+
+- `ada` misses the project's rules on language, confidentiality and behaviour, and marks what she cannot trace as a gap;
+- `spec-assembly` keeps the names of the sections to write, not the rules on their content or the forms of cases;
+- `penelope` cannot walk the forms of cases of a spec validated earlier and not yet coded (writing tests from scenarios does not change);
+- `spec-critique` keeps the objections written in the skill, but its two checks of the author's domain and of the forms of cases have no source.
 
 ### The optional settings
 
@@ -551,6 +753,7 @@ Each names a tool or a page of your project, your reserved commands, or a list o
 | `tools.review_converter` | script | turns a review into the record read before a push |
 | `tools.doctor` | script | health check of the project |
 | `tools.morning_summary` | script | computed measures of the morning report |
+| `tools.route_check` | script | returns the reserved part of a laying (see "Separating a laying") |
 | `tools.edition_rules` | document | rules of what is published |
 | `tools.added_guards` | document | guards added, with their dates |
 | `tools.push_envelope` | program | the only way to push |
@@ -563,15 +766,27 @@ Each names a tool or a page of your project, your reserved commands, or a list o
 | `limits.audit_closed_paths` | list | folders that `/audit` never reads, in addition |
 | `limits.audit_readable_files` | list | the only files of these folders that `/audit` may read |
 | `limits.structure_only_files` | list | files that Ada describes by structure, never by value |
-| `limits.protective_suites` | list | suites run at every push; none named: the control counts as not passed |
+| `limits.protective_suites` | list, or `"none"` | suites run at every push; `"none"`: nothing to protect; none named: the control counts as not passed |
 | `limits.masking_threshold` | list | one number, 5 or more, under which a displayed figure is masked |
 | `documents.demo_journey` | list | the demo journey test that receives the step of each product feature |
 | `documents.readme_sections` | list | the sections of your README |
 | `limits.required_settings` | list | names (`section.key`) of the optional settings your project cannot do without |
 
-`limits.protective_suites` has no "none" value yet: a missing or empty list stays a control not passed, so Janus does not push. Name at least one of your test suites, for example `{"limits": {"protective_suites": ["unit"]}}`, where `unit` is the name of that suite. With no test suite at all, push yourself.
+`limits.protective_suites` takes one of two forms. With suites to protect, their names:
 
-A setting you list in `limits.required_settings` makes the install fail when it is missing or empty: `install_sheets.py` then stops with code 78, with `--into`, `--check` or `--unset`, and writes nothing. Left out, nothing is required. The list may name optional settings only, and `--unset` never lists the list itself.
+```json
+{"limits": {"protective_suites": ["access_guard", "export_guard"]}}
+```
+
+They run at every push, in full. With nothing to protect, the declaration:
+
+```json
+{"limits": {"protective_suites": "none"}}
+```
+
+No protective suite is then required and this control passes; the guards, the suites of the selector and the escapes floor run as before. A missing or empty list is not a declaration: the control counts as not passed, so Janus does not push. Only the user chooses `"none"`: no session or agent writes it, or has it written, without that choice.
+
+A setting you list in `limits.required_settings` makes the install fail when it is missing or empty: `install_sheets.py` then stops with code 78, with `--into`, `--check` or `--unset`, and writes nothing. Left out, nothing is required. A `limits.protective_suites` of `"none"` passes only while the list does not name it; named there, it is refused (code 78). The list may name optional settings only, and `--unset` never lists the list itself.
 
 A script is a relative path to an existing `.py`, `.sh` or `.zsh` file of the project: not a link, without a space, never through `.claude` or `.git`, and never the program of a reserved command. A program is a bare file name, not checked on disk: it may live outside the project. An entry of a list, a reserved command included, holds only letters, digits, `_`, `.`, `/`, `-` and single spaces: no `*`.
 
@@ -591,6 +806,24 @@ What the commands call:
 `/close` also grants `release-notes` of the queue reader, which its text does not call.
 
 A right names the script of your setting and the subcommand of the template. A tool left out keeps its right with its `NOT-SET-` word, which covers nothing that exists. `workshop.json` carries these rights: reread each of its changes.
+
+### The user's settings
+
+Five optional settings of `workshop.json`, in the sections `user` and `rhythm`. Each has a default. They fill no mark of a sheet: the session reads them where a sheet, a command, a skill or a rule cites the key, and `--unset` never lists them. The install only checks their form: a wrong value or an unknown key in these two sections is refused (code 78, nothing written).
+
+| Key | Value | Default | What it sets |
+|---|---|---|---|
+| `user.language` | a language code, such as `en` or `fr` | none: answers follow the language of the request, files are in English | language of the answers, the report and the file of questions |
+| `rhythm.slot_end` | `HH:MM` | none: the two workshop subjects are counted per day | end of the workshop slot (rule W32) |
+| `rhythm.last_push` | `HH:MM` | none | hour of the last push (rule C1) |
+| `rhythm.quiet_hours` | `HH:MM-HH:MM` | none: the measure AUTH-4 is not measured | hours in which pushed branches are counted |
+| `rhythm.heavy_computations` | a whole number, 1 or more | 1 | heavy computations at once (rule C1); a lock of your own tools prevails |
+
+```json
+{"user": {"language": "fr"}, "rhythm": {"slot_end": "12:00", "last_push": "18:00", "quiet_hours": "22:00-07:00", "heavy_computations": 1}}
+```
+
+These hours are invented. The publication tool has its own `quiet_hours`, in its own settings file.
 
 ### Start the workshop
 
@@ -743,7 +976,7 @@ At the end, the templates read the log back: lost, replaced by another file, emp
 
 Limit: the templates check the first line, the lines of `ecrire` and the banner, not the output of the commands of the body. If the log refuses some of these lines during the body (disk full) then accepts them again before the end, these lines are lost and the gesture still ends with "code 0 (OK)". Likewise for an `ecrire` left in the background that fails after the last check of the end.
 
-The number of the marker is not enough to recognise a block: "BLOC-GESTE v2" and "BLOC-PIEGE-FIN v2" designate different blocks depending on the version of the workshop (with or without these checks), and a v2 block copied from elsewhere may not have them. Compare the block with that of the template of your version; the simulation does it for zsh gestures, not for end scripts.
+The number of the marker is not enough to recognise a block: "BLOC-GESTE v3" and "BLOC-PIEGE-FIN v2" designate different blocks depending on the version of the workshop (with or without these checks), and a block of the same number copied from elsewhere may not have them. Compare the block with that of the template of your version; the simulation does it for zsh gestures, not for end scripts.
 
 | Code | Meaning |
 |---|---|
@@ -790,28 +1023,94 @@ On a project without `.claude/settings.json`, `--check` exits with 1 ("missing o
 
 `--write` writes the file: run it yourself, not a session. `--list` needs `guard_marks`; `--check` and `--write` do not. Codes: 0 identical or written; 1 different; 2 usage or refusal (including an absent or wrong setting), nothing is written.
 
+## The life of a ticket
+
+`ticket_life.py` moves a ticket as the work goes: the scripts that open a worktree, push or finish a green pass call it, and commands cover the rest. It knows no ticket service: your project provides one command that reads the tickets and one that writes one. It has eight statuses: Backlog, To do, Spec, Code, Review, Waiting, Delivered, Dropped.
+
+Its settings are the section `ticket_life` of `workshop.json`, with `after_push.main_ref` (see the block under [The end of a push](#the-end-of-a-push)). Commands are lists of words, run without a shell from the main folder of the project.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `read_command` | none, needed | prints the tickets as JSON: the fields of the queue export ([queue](queue.md)), plus `rank`, `expected`, `comments`, `reopened_at`, `status_changed_at`, and the releases with `title`, `current`, `published` (an empty list if the project has none); returns only the comments written by the account that `write_command` uses, text unchanged: with another account, marks are not found again and comments are written twice |
+| `write_command` | none, needed | receives one JSON object on its input: the ticket `number` and only the fields to set (`status`, `state`, `rank`, `expected`, `release`, `comment`); exit 0 means all were kept; it must fill no other field by itself; when it makes several calls, it writes the comment first; it applies the same checks on names and secrets as your ticket tool |
+| `text_check` | none, needed for any free text | your check of names and secrets, a list of words; it receives the texts (question, gesture, reason, proof) on its input before any write that carries them, and exit 0 accepts. Exit 1: the text is not accepted. Any other non-zero code, a missing command or no answer in 120 seconds: the check is not available. In either case nothing is written on the ticket, one line says so and the work goes on; the output of the check is discarded. Absent: every write that holds a text is stopped. A project without a check declares `"none"`: the text then goes to the ticket service as it is, unchecked. A project that has a check always declares it, never `"none"`. The reason written in the message of a revert is checked too: if it is refused, the same event played again is refused again, so run `set-aside` on an open ticket, or `reopen` with a clean reason on a closed one |
+| `statuses` | the eight names above | names of your tracker, keys `backlog`, `todo`, `spec`, `code`, `review`, `waiting`, `delivered`, `dropped`; each replaced alone, an unknown name is refused. Set `todo` to the status that your queue reader calls startable (`queue.ready`): an opening moves a ticket only from `backlog` or `todo` |
+| `comments` | "On main", "Reverted by", "no reason given", "Withdrawn" | texts of the comments, keys `on_main`, `reverted`, `no_reason`, `withdrawn` |
+| `key_prefix` | `R-` | prefix of a ticket key |
+| `spec_branches` | `["spec/", "chore/spec-"]` | branch prefixes under which a ticket opens in Spec |
+| `archive_tag_prefix` | `archive/` | prefix of the tag set on a branch before its worktree is removed |
+| `remove_command` | none | removes a worktree (receives the branch as its last argument, the archive tag already set); without it, `git worktree remove`, never forced |
+| `log_file` | `ticket-life.log` in the common Git folder | absolute path of the local log; refused when it is in the repository and not ignored by Git, since a question may hold a name |
+| `suites_command` | none | your full suites, started after a successful push: exit 0 all green, 75 another run is going on and nothing was started, any other code red; return 75 only before starting a suite, never the 75 of a child; they run in a worktree of the pushed commit, without the files that Git ignores |
+| `changes_folder` | `openspec/changes` | folder of the open changes, read on `main_ref` |
+
+A separate setting, `worktrees.limit` of `workshop.json` (a whole number, 1 or more; 5 when absent), is the number of worktrees open at once (rule W24 of the [rules](process/rules.md)). The session reads it when it opens a subject; no tool reads it and nothing blocks an opening.
+
+**Events.** `python3 -I tools/ticket_life.py <event>`:
+
+| Event | Run by | Arguments |
+|---|---|---|
+| `opened` | your script that opens a worktree, once it exists; otherwise the session | `--branch <branch>`, `--ticket <key>` (optional, repeatable) |
+| `spec-validated` | the session, after the user's validation | `--ticket <key>` |
+| `review-opened`, `review-closed` | the session, around the independent review | `--ticket <key>`; for the second, `--result passed` or `--result fixes` |
+| `ask`, `answered` | the session; `ask` also the end of a push, for a gesture of the user | `--ticket <key> --text-file <file>`; `--ticket <key>` |
+| `withdraw` | the session, when a question or a gesture has become useless | `--ticket <key> --reason-file <file>`, and `--text-file <question as asked>` when several are open |
+| `pushed` | the end of a push | `--branch <branch> --from <commit> --to <commit>` |
+| `passed` | the pass, once green | `--commit <commit>` |
+| `set-aside` | the session; refused while a question is open | `--ticket <key>` |
+| `drop` | the session, after the user's yes; refused while a question is open | `--ticket <key> --reason-file <file>` |
+| `reopen`, `close` | the session; `reopen` on a closed ticket, both refused while a question is open | `--ticket <key> --reason-file <file>`; `--ticket <key> --proof-file <file>` |
+
+Called by your script that opens a worktree, `opened` needs no confirmation: `/start` and `/batch` pre-approve that script. The call only changes the status of the ticket and carries no free text, which a test checks. Adding a text to it would need a new decision; every other event keeps its rules.
+
+Texts come from files, never from the command line. A comment is found again by a hidden mark, so an event run again completes what is missing and writes nothing twice. When the tracker does not answer, the tool prints one "not updated" line and the calling script goes on. Exit codes: 0 done, "not updated" included; 1 refused (ticket that waits for the user, open ticket at a reopening, uncommitted work, open sub-ticket, log not writable or not readable, reason of a withdrawal not accepted, setting aside a closed ticket); 2 usage; 3 ticket not read or not written (`reopen` and `close` only; run the same command again); 78 settings refused.
+
+The work of a ticket is found by its key: in the subject of a commit, or on a line `Tickets: R-12, R-15` of its message or of the `proposal.md` of a change. A ticket waits for the user when it is in Waiting or the log holds an open question for it: the green pass does not deliver it, even when the tracker did not take the question, and `set-aside`, `drop`, `reopen` and `close` refuse it until the question is answered or withdrawn. `reopen` refuses an open ticket (`set-aside` returns it to Backlog), except to finish an interrupted reopening; `set-aside` takes no reason, so write it with your ticket tool. A parent is delivered by a pass when all its sub-tickets are closed, one at least Delivered, and no work of its own is left.
+
+Push a revert before you commit its rework. Pushed together on a delivered ticket, they leave it in Backlog: close it with a proof after the green pass. Work taken up again from an archive tag needs at least one new commit, or no pass delivers it.
+
+## What the author launches
+
+Every script handed to the author is a step file made from the template `tools/etapes/modele-geste.zsh`, with its family in its head (`STEP_FAMILY="reserved"`, `"machine"` for frozen copies and settings, `"other"`, or a reserved subject added by `launches.reserved_subjects` of `workshop.json`), and its simulation is green first: a script that is not from the template is refused and not handed over. At each launch by the author in a terminal, the step writes one line in `launches.tsv`, in the steps folder: date, name, family, real or dry run, exit code. Nothing is written in a session or without a terminal. A step file with the former block is refused by the simulation until the block is copied again.
+
+A command given without a step file is recorded by the session as soon as the author says it is done:
+
+    python3 -I tools/author_measures.py record --name <name> --family <family> --code <n> [--dry-run]
+
+Limits: a launch refused with 78 before it starts, or killed outright, leaves no line; no tool sees a script given outside these two ways, so a 0 is worth what this rule is worth.
+
+### Separating a laying
+
+The setting `tools.route_check` of `workshop.json` (optional) names the script of your project that returns the reserved part: it is called with `<base>...<tip> --json`. What it returns goes in the author's grouped gesture, with nothing else except a laying that is not separated. The rest is committed by a session and pushed by your usual envelope, first, and green without the reserved part; one full trial lists all the reds before anything is handed over. Without the setting, or if the script fails, the whole laying goes to the author. A file that is refused on an ordinary word goes to the author's gesture: the check is not changed or worked around, and the line and rule are written on the ticket.
+
+The author receives at most one grouped gesture per version: reserved items, frozen copies and machine settings of that version, with a dry run seen green and a rollback. A changed setting is reviewed first.
+
 ## The end of a push
 
-After a successful push, `after_push.py` removes the worktree of the pushed branch (`git worktree remove`, never forced) then closes its ticket with your project's command. You need Git, Python 3 and zsh for the push file. The push goes to the branch named by the `main_ref` setting.
+After a successful push, `after_push.py` tells each ticket of the pushed commits what reached `main`, then removes the worktree of the pushed branch (never forced) when no ticket of that branch has work left, after setting the tag `<archive_tag_prefix><branch>` on its tip; the local branch goes with it. A push closes no ticket: the green pass does. With `suites_command`, the full suites then run on the pushed commit, and `passed` follows only when all are green. You need Git, Python 3 and zsh for the push file. The push goes to the branch named by the `main_ref` setting.
 
-    cp <version>/tools/after_push.py <version>/tools/workshop_settings.py tools/
+    cp <version>/tools/after_push.py <version>/tools/ticket_life.py <version>/tools/workshop_settings.py tools/
     cp <version>/tools/etapes/corps-poussee.zsh tools/etapes/
-    chmod u+w tools/after_push.py tools/workshop_settings.py tools/etapes/corps-poussee.zsh
+    chmod u+w tools/after_push.py tools/ticket_life.py tools/workshop_settings.py tools/etapes/corps-poussee.zsh
 
-Add to `workshop.json` (the commands are invented; the ticket key is added as the last word, without a shell):
+Add to `workshop.json` (the commands are invented):
 
 ```json
 {"after_push": {
-   "main_ref": "refs/remotes/origin/main",
-   "close_ticket": ["python3", "ci/ticket.py", "close"],
-   "wait_ticket": ["python3", "ci/ticket.py", "wait"]}}
+   "main_ref": "refs/remotes/origin/main"},
+ "ticket_life": {
+   "read_command": ["python3", "ci/ticket.py", "read"],
+   "write_command": ["python3", "ci/ticket.py", "write"],
+   "text_check": ["python3", "ci/check_text.py"]}}
 ```
 
-- **Push file**: copy `modele-geste.zsh` and replace its line `sortir 0` with the content of `etapes/corps-poussee.zsh`, with the folder (`REPO`), the branch (`BR`), the reviewed commit in 40 characters (`TIP`) and the ticket key (`TICKET`). Only that commit is pushed: a commit added afterwards stays on its branch, and the end then removes and closes nothing. Do not take this body into a body with a list of steps (`STEPS`): its traps return "code=0; exit 0", and the interruption of a step played afterwards would end with "code 0 (OK)". `main_ref` must be a branch of a declared remote (`refs/remotes/<remote>/<branch>`), otherwise nothing is pushed.
-- **The push is a gesture of the author**: `after_push.py push` refuses inside a session (variable `CLAUDECODE` set, whatever its value), code 1, nothing is pushed. No session pushes ([orchestration](process/orchestration.md), rule B1 of the [rules](process/rules.md)): it is you who launch the push file.
+`ci/check_text.py` stands for your own check ([`text_check`](#the-life-of-a-ticket)). Without the section `ticket_life`, or without one of its two commands, no ticket is written and one line names the missing setting; the worktree is still removed for the other reasons, with its tag.
+
+- **Push file**: copy `modele-geste.zsh` and replace its line `sortir 0` with the content of `etapes/corps-poussee.zsh`, with the folder (`REPO`), the branch (`BR`), the reviewed commit in 40 characters (`TIP`) and the ticket key (`TICKET`). Only that commit is pushed: a commit added afterwards stays on its branch, and the worktree then stays. Do not take this body into a body with a list of steps (`STEPS`): its traps return "code=0; exit 0", and the interruption of a step played afterwards would end with "code 0 (OK)". `main_ref` must be a branch of a declared remote (`refs/remotes/<remote>/<branch>`), otherwise nothing is pushed.
+- **The push is a gesture of the author**: `after_push.py push` refuses inside a session (variable `CLAUDECODE` set, whatever its value), code 1, nothing is pushed. No session pushes, except through the publication command of the private workshop repository, which refuses a public one ([Push Oarcrew from a session](#push-oarcrew-from-a-session); [orchestration](process/orchestration.md), rule B1 of the [rules](process/rules.md)): it is you who launch the push file.
 - **Review**: the simulation checks the review on `BR` and `TIP` with the settings of `simulation_geste` (it compares with the local branch `main`). Without them, it is red.
-- **File ready**: `python3 -I tools/after_push.py ready --ticket <key> --step <file>` refuses a file without `BR` or `TIP`, or of another ticket key; otherwise it runs the simulation and, only if it is green, puts the ticket on hold. `simulation_geste.py` is needed beside the tool.
-- **After the push**: `done --branch <branch> --ticket <key>` (`--gesture-left`: on hold instead of closed). Nothing is done if the branch is not in `main_ref`. A failure gives a warning line and the code stays 0.
+- **File ready**: `python3 -I tools/after_push.py ready --ticket <key> --step <file>` refuses a file without `BR` or `TIP`, or of another ticket key; otherwise it runs the simulation and, only if it is green, puts the ticket in Waiting (`ask`, with the name of the push file). `simulation_geste.py` is needed beside the tool.
+- **After the push**: `done --branch <branch> --ticket <key> --from <commit> --to <commit>` (the body of the push file fills both ends). Nothing is done if `--to` is not in `main_ref`. `--gesture-left` puts `--ticket` in Waiting, with the text of `--gesture-file` if given; in the push file, set `GESTURE_LEFT=1` and `GESTURE_FILE`. A failure gives a warning line and the code stays 0.
 - **What already exists**: `worktrees` lists the linked worktrees; `worktrees --remove` removes those that are on a branch, merged into `main_ref`, without modification and carrying at least one commit made on the branch. The others are kept, with the reason.
 
 A worktree that contains another worktree, or a file ignored by Git (outside `__pycache__/*.pyc`, which Python rewrites), is kept and listed: the removal would delete it. Also kept: a file hidden from `git status` (assume-unchanged, skip-worktree) and a folder that Git cannot read. After a successful push, an interruption during the end does not change the code.
@@ -834,16 +1133,66 @@ A worktree just created, or only updated, is kept and listed ("no commit of the 
 
 An existing file is never replaced, a file that does not match is removed, and the written file is readable by its owner only. The tickets hold what their authors typed: keep this file out of any repository. `export` refuses a path inside a Git repository (a folder that holds `.git`, or any folder below it). Exit codes: 0 the file matches, 1 a mismatch or a failed command, 2 usage or setting.
 
+## Trying the built edition
+
+`edition_trial.py` shows that a built edition installs into an empty folder and plays its demo. It builds nothing: your pass builds the edition and hands it over. Your project writes the install and demo commands; the tool runs them and writes the result file.
+
+    python3 -I -B <version>/tools/edition_trial.py --root <project> --commit <full commit> --edition <folder> --result <file>
+
+Add to `workshop.json` (the commands are invented):
+
+```json
+{"edition_trial": {
+   "install": ["./install.sh"],
+   "demo": ["python3", "demo.py"],
+   "demo_done": "demo: 3 steps played",
+   "path": "/usr/bin:/bin",
+   "time_limit": 600}}
+```
+
+| Key | Meaning |
+|---|---|
+| `install`, `demo` | commands, lists of words, run without a shell from the root of the copied edition |
+| `demo_done` | the exact line the demo prints on its standard output once its last step is played |
+| `path` | `PATH` of the commands |
+| `time_limit` | seconds, 1 or more, for each command |
+| `clean` | optional command that removes what the two others leave outside the folder (a container, for one) |
+
+The edition, `.git` left aside, is copied into a new folder, and the given edition is left as it was. Each command runs with an empty standard input, no terminal, an empty home folder and only the variables `PATH`, `HOME` and `TMPDIR`. A command that needs another variable starts with `env NAME=value`; never a secret. What a command prints is shown once it has ended. At the end, the processes the commands started that are still in their process groups are stopped, `clean` runs if the install was started, and the folder is removed. SIGINT and SIGTERM end the trial the same way and leave no result file.
+
+The demo must print its last line: an exit code 0 alone would accept a demo that played nothing. The last line of the tool gives the verdict and the state of each step, for example `edition_trial: green: install green, demo green`.
+
+| Code | Verdict |
+|---|---|
+| 0 | green: both commands exit with 0 and the demo printed `demo_done` |
+| 1 | red: a command failed or reached the time limit, or the line is missing |
+| 2 | wrong argument, or `--result` names an existing file that is not a trial result (it is kept); nothing is run |
+| 3 | broken: a command could not be started, `clean` failed or the folder could not be removed after two green steps, the result file could not be written, or the trial was interrupted |
+| 4 | wrong setting; nothing is run |
+
+The result file holds `commit`, `edition` (the fingerprint `publish_release.py` computes for that folder) and `verdict` (`green`, `red` or `broken`); it is the file of the trial that the publication reads. A former result is removed before the trial starts; an existing file that is not a trial result is never removed. `--result` is never inside the edition.
+
+**This is not a sandbox.** "Synthetic data only" rests on your commands: a command that names an absolute path or a local database reaches it. The demo starts its own throwaway storage.
+
+To count the trial in a green pass, add a phase to `proof_phases` in `night_settings.json` (`trial`, for one). Your recurring pass calls the tool, writes in its report `phase trial : verte` on code 0 and `phase trial : rouge` otherwise, and carries a code other than 0 into its own code (see "The night tools").
+
 ## Push Oarcrew from a session
 
-`tools/push_workshop.py` sends a reviewed commit to the `main` of a private remote repository, without a forced push. Besides `main`, the remote holds only branches `version-<number>` and tags `v<x.y.z>` that `workshop_repository` knows under the same name and the same object identifier (annotated tag: the tag object and its form `^{}`); a tag must in addition appear in the `admitted_tags` setting, since a `git fetch` from the remote can drop it into `workshop_repository`. An unknown, not admitted, moved, recreated or differently formed branch or tag makes it refuse (code 95), and the message names the reference. The command never pushes, changes or deletes them. **It works only once the author has enabled it.** It does not protect against a malicious session, which runs under the same account.
+`tools/push_workshop.py` publishes one reviewed commit of the private workshop repository from a session, without a forced push. It serves that repository only: a repository that can be read anonymously is refused (code 95). It needs Python 3.15: another version is refused before any network or push. It does five things, each skipped when already done: push of `main` (read back), installed version (compared with the commit), tag `v<VERSION>`, release page, fast-forward of the local `main`. A second call on the same commit does only what is missing. A release page already there that is a draft, or has another title or other notes, gets one warning line before the publication (`--check` too); the page is left as it is and the exit code does not change. Besides `main`, the remote holds only branches `version-<number>` known to `workshop_repository`, tags the command made itself (same object as recomputed, on the published commit or an ancestor whose `VERSION` is the tag name), and the tags of `admitted_tags` that `workshop_repository` holds on the same object. Anything else makes it refuse (code 95), and the message names the reference. It never changes, moves or deletes a reference. **It works only once the author has enabled it.** It does not protect against a malicious session, which runs under the same account.
 
-A session has only two forms: `python3 -I -B <folder>/push_workshop.py <full commit>`, and the same with `--check` (pushes nothing). `--second <commit>` (second push of the day) is launched by the author, in their Terminal. Codes: 0 done; 94 push refused; 95 missing condition, nothing pushed; 96 argument; 97 fingerprint or tool; 98 perhaps pushed, to be checked.
+A session has two forms: `python3 -I -B <folder>/push_workshop.py <full commit>`, and the same with `--check` (rehearses, changes nothing). There is no limit per day.
+
+| Code | Meaning |
+|---|---|
+| 0 | the five effects are in place |
+| 94, 95, 96, 97 | push refused, condition missing, argument, fingerprint or tool: nothing pushed |
+| 98 | `main` possibly pushed, to be checked; no later effect tried |
+| 99 | `main` published, a later effect is missing: call again |
 
 **Laying, by the author**, from a published version; the folder must not exist:
 
-    python3 -I -B tools/push_install.py lay <folder> --settings reglages.json --suites workshop.json --hook pre-push --known-hosts known_hosts --control <each file of the search tool>
-    python3 -I -B tools/push_install.py activate <folder> --review revue.md --release-published
+    python3 -I -B tools/push_install.py lay <folder> --settings reglages.json --suites workshop.json --hook pre-push --known-hosts known_hosts --control <each file of the search tool and of free_command>
+    python3 -I -B tools/push_install.py activate <folder> --review revue.md
 
 No value has a default. The settings:
 
@@ -851,29 +1200,93 @@ No value has a default. The settings:
 |---|---|
 | `active` | `false` at laying; `activate` sets it to `true` |
 | `remote_url`, `anonymous_url`, `control_url` | SSH address of the repository; the same repository, same host, in `https://`, whose anonymous reading must be refused for lack of access; that of a public repository, which must succeed |
-| `workshop_repository`, `reviews_folder`, `copies_folder` | repository the commit comes from; folder of the reviews; folder of the copies, outside the repository |
+| `workshop_repository`, `reviews_folder`, `copies_folder` | repository the commit comes from, whose local `main` is moved forward; folder of the reviews; folder of the copies, outside the repository |
+| `installed_versions` | folder of the installed versions, absolute |
 | `masked_address`, `refused_commits` | only admitted address; refused commits ("label identifier", full identifier) |
-| `admitted_tags` | optional: tags admitted on the remote, `{"v1.0.0": "<full identifier>"}`, the identifier given by `git rev-parse refs/tags/v1.0.0` (annotated tag: the tag object). Absent: no tag is admitted. The laid settings have a fingerprint: adding one requires a new laying in a new folder, then `activate` and `--check` |
+| `admitted_tags` | optional: tags admitted on the remote, `{"v1.0.0": "<full identifier>"}`, the identifier given by `git rev-parse refs/tags/v1.0.0` (annotated tag: the tag object). The publication compares the declared object, not its commit, and a tag made by hand needs this declaration even on the right commit: before declaring it, check that the commit `git rev-parse 'v1.0.0^{commit}'` gives is the published one. A change requires a new laying in a new folder, then `activate` and `--check` |
+| `quiet_hours` | optional, `{"from": "HH:MM", "to": "HH:MM"}`: nothing is published then |
+| `free_command` | optional command that returns 0 when the machine is free; fingerprinted like `scan_command`. Absent: "machine not checked" |
+| `required_files` | optional list of files the commit must hold |
 | `keychain_service` | Keychain entry, which contains the private key encoded in base64 |
 | `suite_path`, `suites_time_limit` | `PATH` of the suites; total time limit in seconds |
-| `scan_command`, `scan_environment` | command that searches for names and secrets (it receives `<commit> --repo <folder> --json`) and its variables. Each element is a simple option (`-I`, `--strict`) or an absolute, real path (no link), named by `--control`: the program, interpreter included, and its scripts. Also name with `--control` the files it loads |
-| `programs` | absolute paths of `git`, `security`, `ssh`, `ssh_agent`, `ssh_add` |
+| `scan_command`, `scan_environment` | command that searches for names and secrets (it receives `<commit> --repo <folder> --json`) and its variables. Each element is a simple option (`-I`, `--strict`) or an absolute, real path (no link), named by `--control` |
+| `programs` | absolute paths of `git`, `security`, `ssh`, `ssh_agent`, `ssh_add`, `gh` (and `ssh_keygen` for the key script) |
 
-The review carries a line `revue : <name> ; sha=<commit> ; base=<remote main> ; verdict=passe ; bloquants=0`. It is the only form that passes, for the range as for the activation. Any other "revue : " line that names this commit (`sommet=`, short identifier, without `base=`) blocks it. A session can write the review: the command proves that it names the right commit, not its author.
+**Suites.** The laid list is a floor: it runs, plus every command of the section "Test Oarcrew itself" of this guide at the commit that the list does not hold word for word. A suite leaves the list only by a new laying.
 
-**Order of putting into service**: lay, enable, run `--check` with the author, then only push. As long as the log does not carry a successful `--check`, the first push is refused.
+The review carries a line `revue : <name> ; sha=<commit> ; base=<remote main> ; verdict=passe ; bloquants=0`. It is the only form that passes, for the range as for the activation. Any other "revue : " line that names this commit blocks it. Every test the range loosens (`tools/loosened_tests.py`) must be named in a review of the commit. A session can write the review: the command proves that it names the right commit, not its author.
 
-**The key** is loaded only after the suites, to read the remote, unloaded during the local checks, then reloaded for the push; the agent keeps it no more than 600 s, even if the command is killed. The folder of the name search and the Keychain are those of the account, whatever `HOME` is. The laid `pre-push` hook has access to the agent: it is self-sufficient and runs no file of the pushed commit.
+**Order of putting into service**: lay, enable, run `--check`, then only publish. As long as the log does not carry a successful `--check`, the first push is refused.
 
-**Storing the key, by the author (not tried)**: neither as an argument of a program nor in the Terminal history. `security -i` reads its commands on its input, and `printf` is built into the shell:
+**Two accesses, never mixed.** The key of the repository is loaded only after the suites, to read the remote, unloaded during the local checks and the installation, then loaded again for each push; the agent keeps it no more than 600 s. The `gh` login of the account serves the release page only. The laid `pre-push` hook has access to the agent: it is self-sufficient and runs no file of the pushed commit.
 
-    printf 'add-generic-password -s %s -a %s -w %s\n' <service> <account> "$(base64 -i <key file>)" | security -i
+**The key** is created once by the author, in their Terminal, never in a session. `--other` is the SSH address of another existing repository on the same host, which the key must not open: the script checks with your `gh` login that it exists, and otherwise stops with nothing created.
 
-Create the key file in a temporary folder of your own only, and delete it as soon as it is stored.
+    python3 -I -B tools/workshop_key.py --dry-run --settings reglages.json --other <address of another repository> --known-hosts known_hosts
+    python3 -I -B tools/workshop_key.py --settings reglages.json --other <address of another repository> --known-hosts known_hosts
 
-The key is a repository key (deploy key) with write access, limited to this repository; the author creates it, stores it in the Keychain and removes it on GitHub. A deny rule on reading it directly is to be laid in the Claude Code settings. The log `journal.tsv` of the laid folder counts the pushes of the day.
+The script lists the keys of the repository and stops if one can write. Otherwise it creates one write key for this repository alone, stores it in the Keychain and checks by push rehearsals that it opens this repository and no other; a key that fails is withdrawn. A deny rule on reading it directly is to be laid in the Claude Code settings.
 
+To withdraw the key (leak, end of use), one command; the publication command then pushes nothing:
 
+    gh repo deploy-key delete "$(gh repo deploy-key list --repo <owner>/<repository> --json id,readOnly --jq '.[] | select(.readOnly | not) | .id')" --repo <owner>/<repository>
+
+## The scheduled departure
+
+Off unless the settings of `publish_release.py` hold the block `departure`. With it, a version of the public edition leaves without the typed "y", and only when all six hold at the moment of the departure:
+
+1. mechanical checks green (the dry run without a gap and with nothing unverified);
+2. audit of Argus without blocker on the exact commit;
+3. empty-folder trial green, on the edition of that commit;
+4. announcement made;
+5. delay passed since the announcement;
+6. no stop.
+
+One missing: nothing leaves. A record with a written reserve is not announced.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `delay_hours` | whole number of hours, 1 or more, between the announcement and the departure | 12 |
+| `tell` | `{"command": [...], "time_limit": seconds}`; the command holds `{file}` and returns 0 when the author is reached | none, required in the block |
+| `trigger` | `{"read_command", "prepare", "statuses"}`, see "The start by the last delivered ticket" | absent: no automatic start |
+| `wait_for_y` | `true` or `false`; `true`: the version is prepared and announced, then waits for `publish` and its "y" | `false`: the version leaves by `depart` |
+
+| Command | Who | Does |
+|---|---|---|
+| `announce --audit <review file> --trial <result file>` | a session or the author | checks conditions 1 to 3, tells the author, then writes the announcement |
+| `stop <tag>` | anyone, at once | writes the stop; no command lifts it |
+| `depart` | the scheduled task only (refused in a session and from a terminal) | checks the six conditions, then sends by the code of `publish` |
+| `trigger` | a scheduled task only (refused in a session and from a terminal) | once the current release is complete, prepares it and announces it; sends nothing |
+
+Two files. `departures.jsonl`, in `records_folder`, holds the announcements, the stops, the end of each announcement and, for a refusal, the fact that it reached the author, one line per fact; a new laid copy reads the same file. The message given to `tell` is a temporary JSON file: `kind` (`announcement`, `ready`, `refused`, `not_ready` or `stop_too_late`), `tag`, `commit`, `edition`, `notes`, `ships`, `postponed`, `departs_from` (`null` for `ready` and `not_ready`), `stop`, `reasons`, and `publish` (the command to give, for `ready` only). With `trigger`, `departures.jsonl` also holds the preparations started, those that failed and the releases found no longer complete.
+
+The review file of the audit holds one single line `revue : ... ; sommet=<full commit> ; verdict=passe ; bloquants=0` (`sha=` is accepted too), and the registry holds an audit of the four scopes on that commit. The trial result is exactly `{"commit", "edition", "verdict"}`, `edition` being the fingerprint of the record and `verdict` `green`, `red` or `broken`.
+
+An announcement ends when the version leaves, on a red, on a stop, or on a difference with what was announced (commit, edition, notes, release file, record, review, trial result, laid copy, version already published by hand). Any other obstacle (delay, sending hours, network, precondition, absent or slow program, another sending) keeps it open: the author is told and the next run checks everything again.
+
+A refusal that did not reach the author is sent again at each run until `tell` returns 0; it never reopens the announcement. Once the announced commit is public, or may be, the message says so instead of "nothing leaves", and the next run finishes the release, whatever turned red, was stopped or changed in the review and trial since. The release is never made from another text than the announced one: if the notes, the release file or the laid copy changed, the author is told that the version is public and its release is missing, to finish by hand with `publish`.
+
+A stop given once the version is public answers "version already public, stop has no effect", and the author is told the same sentence when `depart` ends the announcement. A public push that is not answered in time is never undone: the version may be public, and the next run reads the public repository, then finishes the release or sends again. A file `depart` cannot write (journal, `departures.jsonl`) sends nothing and is told. In `depart` only, a Git call that uses the network is stopped after 120 seconds.
+
+A known limit that is not a red goes in the notes and in a ticket, not in a reserve. The audit, the trial and the announcement are files a session can write: the tool proves that they name the right commit, not who wrote them, and the frozen copy protects against errors, not against a malicious session.
+
+### The start by the last delivered ticket
+
+With `departure.trigger`, a scheduled `trigger` reads the tickets. The current release is complete when each of its tickets, sub-tickets included, is closed as delivered or dropped, one at least delivered. It then prepares the commit of the last green pass (`refs/ticket-life/last-green-pass`, written by `ticket_life.py`) and announces it as `announce` does, once per commit while the release stays complete.
+
+| Key of `trigger` | Meaning |
+|---|---|
+| `read_command` | list of words that prints the ticket export, in the form `ticket_life.py` reads (issues with `number`, `state`, `status`, `parent`, `milestone`, `reopened_at`; releases with `title`, `current`); 120 seconds at most |
+| `prepare` | `{"command", "time_limit"}`; the command holds `{commit}`, `{audit}` and `{trial}`, the last two being the review file and the trial result it writes |
+| `statuses` | optional, `{"delivered", "dropped"}`: the names of these statuses in the project ("Delivered" and "Dropped" when left out) |
+
+A preparation that fails is told once; a new green pass, or a release completed again, starts another. An obstacle that passes (network, `tell`) is tried again at the next run. A ticket added (unless dropped) or reopened since the preparation started, even if delivered since, ends the announcement until the commit is public: the message gives ticket numbers, never titles. Once `trigger` has announced a tag, `announce` by hand refuses that tag, whether the announcement is still open or has ended: a line written by hand would lift this hold.
+
+### The "y" kept
+
+With `wait_for_y` at `true`, `depart` sends nothing (code 4) and `trigger` ends the announcement once the version is published, stopped or different from what was announced. For a tag already announced and not yet public, `publish` sends only the announced commit: it refuses, before its question and again after the "y", when that version changed or its release is no longer complete. A stopped version can still be sent by `publish`. A tag never announced is published as without the key. A tag `v<version>` that the private repository (local, remote or both) already holds on exactly the published commit is accepted and never recreated, moved or deleted; on another commit it is refused.
+
+**The project writes itself**: the scheduled tasks that call `depart` and `trigger`, the programs `tell`, `read_command` and `prepare`, the install and demo commands of the trial (`edition_trial.py` runs them and writes its result file), and the lines of its morning report while an announcement is open.
 
 ## Contents
 
@@ -882,7 +1295,8 @@ The key is a repository key (deploy key) with write access, limited to this repo
 | `tools/spec_drift.py` | drift check of the OpenSpec MODIFIED blocks | none |
 | `tools/install_sheets.py` | filling and checking of the sheets, commands and skills templates (see "The sheet settings") | `workshop.json` at the root of the project |
 | `tools/install_version.py` | extraction of a version into a folder of its own name | versions folder: argument `--into`, never a default value; repository: argument `--from`, otherwise the one that holds the tool |
-| `tools/publish_release.py`, `tools/release_install.py` | records a proven pass and the reviews of one commit, plays a dry run, then publishes; `release_install.py` lays the frozen copy it runs from, a gesture of the author refused in a session (see the header of each file) | the file given by `--settings`, laid as `settings.json` beside the copy |
+| `tools/edition_trial.py` | installs a built edition into a new empty folder, plays its demo and writes the result file (see "Trying the built edition") | section `edition_trial` of `workshop.json` |
+| `tools/publish_release.py`, `tools/release_install.py` | records a proven pass and the reviews of one commit, plays a dry run, then publishes, by hand or by a scheduled departure (see "The scheduled departure"); `release_install.py` lays the frozen copy it runs from, a gesture of the author refused in a session (see the header of each file) | the file given by `--settings`, laid as `settings.json` beside the copy |
 | `tools/queue_check.py` | check of the queue (order and composition of the releases) against an export of the tickets, read only (see `docs/queue.md`) | section `queue` of `workshop.json` |
 | `tools/run_suites.sh` | small launcher: runs in series the suites declared in `workshop.json` (see "Run your project's tests") | section `launcher` of `workshop.json` |
 | `tools/workshop_settings.py` | reading of a setting of `workshop.json` and of the list of suites (read by `run_suites.sh`) | `workshop.json` at the root of the tree processed |
@@ -894,8 +1308,8 @@ The key is a repository key (deploy key) with write access, limited to this repo
 | `tools/yaml_strict.py` | reading of a YAML text that refuses a key written twice in one same block, with both line numbers (requires PyYAML) | name of the file to cite in the message, as an argument (`YAML` otherwise) |
 | `tools/return_code_pattern.py` | search for shell tests that pass on the wrong exit code | name of the test function, as an argument |
 | `tools/nuit_trunk.py` | night of the trunk: day and deadline of a night, counts of red suites, morning lines (see "The night tools") | `night_settings.json`, beside the tool |
-| `tools/delais_livraison.py` | lead time of a change, from the merge of its spec to the merge of its code, read in Git (Python module) | `night_settings.json` (`code_branches`) |
-| `tools/mesures_auteur.py`, `tools/mesures_auteur_messages.py` | morning measures: gestures of the author on a day and spec → production lead time, with a log of the measured merges | `night_settings.json` (time zone, end of the night, steps folder, prefixes); `hooks/lab_paths.tsv` |
+| `tools/delivery_lead_times.py` | lead time of a change, from the merge of its spec to the merge of its code, read in Git (Python module) | `night_settings.json` (`code_branches`) |
+| `tools/author_measures.py`, `tools/author_measures_messages.py` | morning measures: scripts launched by the author on a day and spec → production lead time, with a log of the measured merges | `night_settings.json` (time zone, end of the night, steps folder, prefixes); `hooks/lab_paths.tsv` |
 | `tools/night_file.py`, `tools/night_file_messages.py` | night file in Markdown, read only: merges, proofs, deliveries, measures, lead times, night of the trunk, push path | `night_settings.json`; `hooks/lab_paths.tsv`; the companion module `echappements` of the project, and `backlog` if there is one |
 | `tools/night_settings.py` | reading and checking of `night_settings.json` (Python module) | `night_settings.json`, beside the module, written by the project; no default value |
 | `tools/simulation_geste.py`, `tools/etapes/modele-geste.zsh`, `tools/etapes/modele-piege-fin.sh` | dry run of a gesture and templates of the step files (see "Simulating a gesture and assembling the settings") | section `simulation_geste` of `workshop.json` |
@@ -903,10 +1317,24 @@ The key is a repository key (deploy key) with write access, limited to this repo
 | `tools/container_cleanup.py` | cleaning of the container machine: throwaway containers and images of the CI and the tests, build cache; list only without `--apply`, no volume (settings described at the head of the file) | section `container_cleanup` of `workshop.json` |
 | `tools/suite_search.py` | search for the suites a change calls for (path or name, families, learned links, imports) and the heavy suites to defer (Python module) | all values through `configure()`, from an entry written by the project; no default value (list at the head of the module) |
 | `tools/third_party_skill_check.py` | read-only, offline check of a third-party skill: same files and same fingerprints as the tree of the upstream commit given by `git ls-tree -r`, in quarantine (`--quarantine`) then installed (`--skill-path`, `--installed`); set-aside files written in `set-aside.tsv`; codes 0 identical, 1 gap, 2 unusable reference or wrong usage; no file of the skill is run (quarantine folder described at the head of the tool). After an installation, the check is made on a fresh extraction of the commit (clone or `git archive`): a green on the folder that has just been copied proves nothing about the commit. `adapted.tsv` is read only with `--installer` (skill laid by an installer); a green names the files of the skill set aside and each adapted file | none |
-| `tools/suite_engine.sh` | engine that runs the test suites, loaded by a launcher (used by `run_suites.sh`) | `ENGINE_*` variables, `RETRAIT` list and `TACHES` (at least 1), set by the launcher; a suite that ran no test is red; the two groups of `ENGINE_COUNT_LINE` give numbers of 9 digits at most |
-| `tools/push_workshop.py`, `tools/push_install.py` | push of a reviewed commit to the private repository, and laying of the command by the author (see "Push Oarcrew from a session") | `settings.json` of the laid folder; no default value |
+| `tools/suite_engine.sh` | engine that runs the test suites, loaded by a launcher (used by `run_suites.sh`) | `ENGINE_*` variables, `RETRAIT` list and `TACHES` (at least 1), set by the launcher; a suite that ran no test is red; a Python discovery suite runs through your `tools/file_times.py` when it has one (see [below](#per-file-test-durations)); the two groups of `ENGINE_COUNT_LINE` give numbers of 9 digits at most |
+| `tools/push_workshop.py`, `tools/push_install.py` | publication of a reviewed commit of the private repository (main, installed version, tag, release page, local main), and laying of the command by the author (see "Push Oarcrew from a session") | `settings.json` of the laid folder; no default value |
+| `tools/workshop_key.py` | the author lists the keys, creates and checks the one write key of that repository; refused in a session | the file given by `--settings` |
 | `tools/loosened_tests.py` | before a publication, lists the tests that accept what they refused between two commits, are gone, or whose code or helper changed; with the review file, fails on one the review does not name | its arguments: `REPO BASE TIP [REVIEW]` |
 | `tools/tickets_export.py` | writes every ticket of the project's tracker to one file, through the project's own commands, and checks it by counting (see "Exporting the tickets") | section `tickets_export` of `workshop.json` |
+| `tools/ticket_life.py` | moves a ticket as the work goes: status, comment, closing, through the project's own commands (see "The life of a ticket") | sections `ticket_life` and `after_push` of `workshop.json` |
+
+### Per-file test durations
+
+The engine can ask a recorder of your project, `tools/file_times.py`, how long each test file takes. It uses the recorder when `python3 -m tools.file_times --help`, run from the project root, exits 0 within 10 s; otherwise plain unittest runs. A named-test run always keeps plain unittest.
+
+The recorder must:
+
+1. Accept `python -m tools.file_times discover [-v] -s <folder>` and run that discovery, with the output and the exit code of `python -m unittest discover`. It is started as a module from the project root, so the tests see the same import path.
+2. Read the variable `RUN_ALL_FILE_TIMES_OUT` (the file to write) and remove it from the environment before the tests start.
+3. Append one line per test file as soon as that file ends, so that a suite cut at its time limit keeps them: `file<TAB>tests<TAB>seconds<TAB>ok|fail`. A line without four fields is dropped.
+
+A recorder that answers `--help` and then fails at the run leaves the suite red: it is not run again without it. The engine appends the lines, after the run identifier and the suite name, to `RUN_ALL_FILE_DURATIONS` (by default `file_durations.tsv` beside the durations file of the launcher). A launcher without a durations file, such as `run_suites.sh`, still uses the recorder but writes nothing.
 
 The tests are under `tests/`. `tests/example_project/` runs each tool of an installed version on a small fictitious bike rental project. The specs of `tests/spec_drift/oracle/` are fictitious: they serve as trial data.
 
@@ -918,10 +1346,11 @@ These tools read their settings beside them (or in the tree that holds them), no
 |---|---|
 | `simulation_geste.py` | `workshop.json` of the tree that holds it |
 | `after_push.py`, called by `etapes/corps-poussee.zsh` | `workshop.json` of the tree that holds it |
+| `ticket_life.py`, with `after_push.py` and `workshop_settings.py` beside it | `workshop.json` of the tree that holds it |
 | `tickets_export.py` | the `workshop.json` of the tree that holds it |
 | `lab_paths.py`, `lab_paths.sh`, `relais_session.py` | the settings of `hooks/` |
 | `pilot.py`, `composants.py` | the project's settings module |
-| `night_settings.py`, and `nuit_trunk.py`, `delais_livraison.py`, `mesures_auteur.py`, `night_file.py` which read it | `night_settings.json` |
+| `night_settings.py`, and `nuit_trunk.py`, `delivery_lead_times.py`, `author_measures.py`, `night_file.py` which read it | `night_settings.json` |
 
 ## Known limits
 
@@ -946,38 +1375,42 @@ These tools read their settings beside them (or in the tree that holds them), no
 
 ## Test Oarcrew itself (from its clone)
 
-Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `simulation_geste` and `example_project`) and `sh`, and the usual Unix commands (`awk`, `basename`, `cat`, `cut`, `date`, `dirname`, `env`, `find`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mkfifo`, `mktemp`, `mv`, `pgrep`, `pkill`, `printenv`, `ps`, `readlink`, `rm`, `sed`, `sleep`, `sort`, `tail`, `tee`, `tr`); neither container nor database. Only `tools/yaml_strict.py`, `tools/composants.py` and the suites `yaml_strict`, `composants` and `example_project` require PyYAML: `uv` adds it for the duration of the command (download at the first launch), because `python3 -I` does not see a package installed for a single user. Never during a run or a complete pass of the project that uses Oarcrew, on the same machine.
+Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `step_simulation` and `example_project`) and `sh`, and the usual Unix commands (`awk`, `basename`, `cat`, `cut`, `date`, `dirname`, `env`, `find`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mkfifo`, `mktemp`, `mv`, `pgrep`, `pkill`, `printenv`, `ps`, `readlink`, `rm`, `sed`, `sleep`, `sort`, `tail`, `tee`, `tr`); neither container nor database. Only `tools/yaml_strict.py`, `tools/composants.py` and the suites `yaml_strict`, `components` and `example_project` require PyYAML: `uv` adds it for the duration of the command (download at the first launch), because `python3.15 -I` does not see a package installed for a single user. Never during a run or a complete pass of the project that uses Oarcrew, on the same machine.
 
-    python3 -I -B -m unittest discover -s tests/after_push -q
-    python3 -I -B -m unittest discover -s tests/delais_livraison -q
-    python3 -I -B -m unittest discover -s tests/night_file -q
-    python3 -I -B -m unittest discover -s tests/install_sheets -q
-    python3 -I -m unittest discover -s tests/install_version -q
-    python3 -I -B -m unittest discover -s tests/lab_paths -q
-    python3 -I -B -m unittest discover -s tests/mesures_auteur -q
-    python3 -I -m unittest discover -s tests/messages -q
-    python3 -I -B -m unittest discover -s tests/night_settings -q
-    python3 -I -B -m unittest discover -s tests/nuit_trunk -q
-    python3 -I -W ignore -m unittest discover -s tests/pilot -q
-    python3 -I -m unittest discover -s tests/relais_session -q
-    uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/composants -q
-    python3 -I -B -m unittest discover -s tests/publish_release -q
-    python3 -I -B -m unittest discover -s tests/loosened_tests -q
-    python3 -I -B -m unittest discover -s tests/push_workshop -q
-    python3 -I -B -m unittest discover -s tests/queue_check -q
-    python3 -I -B -m unittest discover -s tests/tickets_export -q
-    python3 -I -m unittest discover -s tests/run_suites -q
-    python3 -I -m unittest discover -s tests/spec_drift -q
-    python3 -I -B -m unittest discover -s tests/third_party_skill_check -q
-    python3 -I -B -m unittest discover -s tests/version_line -q
-    python3 -I -m unittest discover -s tests/workshop_settings -q
-    python3 -I -B -m unittest discover -s tests/container_cleanup -q
-    python3 -m unittest discover -s tests/return_code_pattern -q
-    python3 -m unittest discover -s tests/suite_engine -q
-    python3 -I -B -m unittest discover -s tests/suite_search -q
+    python3.15 -I -B -m unittest discover -s tests/after_push -q
+    python3.15 -I -B -m unittest discover -s tests/ticket_life -q
+    python3.15 -I -B -m unittest discover -s tests/delivery_lead_times -q
+    python3.15 -I -B -m unittest discover -s tests/night_file -q
+    python3.15 -I -B -m unittest discover -s tests/install_sheets -q
+    python3.15 -I -B -m unittest discover -s tests/generic_texts -q
+    python3.15 -I -B -m unittest discover -s tests/document_models -q
+    python3.15 -I -m unittest discover -s tests/install_version -q
+    python3.15 -I -B -m unittest discover -s tests/lab_paths -q
+    python3.15 -I -B -m unittest discover -s tests/author_measures -q
+    python3.15 -I -m unittest discover -s tests/messages -q
+    python3.15 -I -B -m unittest discover -s tests/night_settings -q
+    python3.15 -I -B -m unittest discover -s tests/night_trunk -q
+    python3.15 -I -W ignore -m unittest discover -s tests/pilot -q
+    python3.15 -I -m unittest discover -s tests/session_relay -q
+    uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/components -q
+    python3.15 -I -B -m unittest discover -s tests/publish_release -q
+    python3.15 -I -B -m unittest discover -s tests/edition_trial -q
+    python3.15 -I -B -m unittest discover -s tests/loosened_tests -q
+    python3.15 -I -B -m unittest discover -s tests/push_workshop -q
+    python3.15 -I -B -m unittest discover -s tests/queue_check -q
+    python3.15 -I -B -m unittest discover -s tests/tickets_export -q
+    python3.15 -I -m unittest discover -s tests/run_suites -q
+    python3.15 -I -m unittest discover -s tests/spec_drift -q
+    python3.15 -I -B -m unittest discover -s tests/third_party_skill_check -q
+    python3.15 -I -B -m unittest discover -s tests/version_line -q
+    python3.15 -I -m unittest discover -s tests/workshop_settings -q
+    python3.15 -I -B -m unittest discover -s tests/container_cleanup -q
+    python3.15 -m unittest discover -s tests/return_code_pattern -q
+    python3.15 -m unittest discover -s tests/suite_engine -q
+    python3.15 -I -B -m unittest discover -s tests/suite_search -q
     uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/yaml_strict -q
-    python3 -I -B -m unittest discover -s tests/simulation_geste -k test_simulation_geste. -k .Declarations. -k .Requetes. -k .ControleAgents. -k .ControleRevue. -k .ControleMotDePasse. -k .ControleRequete. -k .Planifier. -k .Conclure. -k .EchoMasque. -k .MasqueEtenduModele. -k .ValeursModele. -k .ArretModele. -k .BlocModele. -k .TemplateTest. -k .SimulationBloc.test_un_ -k .SimulationBloc.test_le_bloc -k .SimulationBloc.test_redefinition -k .SimulationBloc.test_sortir -k .Refusals. -k .Uses. -k .Blanks. -k .Code. -k .Header. -k .Simulated. -k test_dossier_etapes. -k test_lost_journal. -k test_step_list. -k test_admitted_forms. -k test_main_writes. -q
-    python3 -I -B -m unittest discover -s tests/settings_assemble -k .Assemblage. -k .ModeWrite. -k .ModeCheck. -k .Refus. -k .Marks. -k .MissingReader. -q
+    python3.15 -I -B -m unittest discover -s tests/step_simulation -k test_step_simulation. -k .Declarations. -k .Requetes. -k .ControleAgents. -k .ControleRevue. -k .ControleMotDePasse. -k .ControleRequete. -k .Planifier. -k .Conclure. -k .EchoMasque. -k .MasqueEtenduModele. -k .ValeursModele. -k .ArretModele. -k .BlocModele. -k .TemplateTest. -k .SimulationBloc.test_un_ -k .SimulationBloc.test_le_bloc -k .SimulationBloc.test_redefinition -k .SimulationBloc.test_sortir -k .Refusals. -k .Uses. -k .Blanks. -k .Code. -k .Header. -k .Simulated. -k test_steps_folder. -k test_lost_journal. -k test_step_list. -k test_admitted_forms. -k test_main_writes. -k test_launch_log. -q
+    python3.15 -I -B -m unittest discover -s tests/settings_assemble -k .Assemblage. -k .ModeWrite. -k .ModeCheck. -k .Refus. -k .Marks. -k .MissingReader. -q
     bash tests/fin_piege/test_fin_piege.sh
     bash tests/fin_piege/test_dossier_etapes.sh
     uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/example_project -q

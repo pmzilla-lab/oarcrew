@@ -52,6 +52,7 @@ OPTIONAL = {
         "run_tree": "tools/zz_run_tree.sh", "suites": "checks/zz_suites.sh", "suite_selector": "tools/zz_selector.py",
         "identifier_scan": "tools/zz_scan.py", "review_converter": "tools/zz_converter.py", "doctor": "tools/zz_doctor.py",
         "morning_summary": "tools/zz_summary.zsh",
+        "route_check": "tools/zz_route.py",
         "queue_settings": "handbook/zz_queue.yaml", "suite_list": "checks/zz_suite_list.txt",
         "edition_rules": "handbook/zz_edition.yaml", "added_guards": "handbook/zz_guards.tsv",
         "push_envelope": "zz_push.sh", "test_database_envelope": "zz_dbtest.sh", "image_envelope": "zz_image.sh",
@@ -314,6 +315,50 @@ class InstallSheets(unittest.TestCase):
         self.render()
         [line] = [l for l in self.rendered_text("agents", "ada.md").splitlines() if "(W19)" in l and "follow" in l]
         self.assertIn(SETTINGS["documents"]["application_slices"], line)
+
+    # Janus converts the review with the whole path of the record (change janus-review-record-path).
+    def set_the_review_converter(self):
+        self.write(self.project / "tools" / "zz_converter.py", "# invented converter\n")
+        self.settings["tools"] = {"review_converter": "tools/zz_converter.py"}
+        self.write_settings()
+
+    def test_janus_is_given_the_whole_conversion_command_and_reads_no_settings_file(self):
+        self.set_the_review_converter()
+        self.render()
+        janus = self.rendered_text("agents", "janus.md")
+        self.assertIn("`tools/zz_converter.py <review> <tree> --sortie ~/.acme-data/revue-poussee/<tree>.json`", janus)
+        self.assertIn("read no settings file to find it", janus)
+        self.assertNotIn("<review file of the tree>", janus)
+
+    def test_the_path_of_the_record_follows_the_data_folder_of_the_settings(self):
+        self.set_the_review_converter()
+        self.settings["folders"]["data"] = "~/Bike-Records"
+        self.write_settings()
+        self.render()
+        janus = self.rendered_text("agents", "janus.md")
+        self.assertIn("`tools/zz_converter.py <review> <tree> --sortie ~/Bike-Records/revue-poussee/<tree>.json`", janus)
+        self.assertNotIn(".acme-data", janus)
+
+    def test_without_a_converter_the_command_is_not_set_and_the_review_is_not_passed(self):
+        self.render()
+        janus = self.rendered_text("agents", "janus.md")
+        self.assertIn("`NOT-SET-review_converter <review> <tree> --sortie ~/.acme-data/revue-poussee/<tree>.json`", janus)
+        common = (self.out / SETTINGS["documents"]["common_block"]).read_text(encoding="utf-8")
+        for words in ("conversion of the review", "counts as NOT PASSED", "with no push"):
+            self.assertIn(words, common)
+
+    def test_janus_returns_a_refused_conversion_and_never_writes_the_record(self):
+        self.render()
+        janus = self.rendered_text("agents", "janus.md")
+        self.assertIn("is returned as is, never worked around; the same holds when the command itself is refused", janus)
+        self.assertIn("you never write or edit the review or the JSON yourself", janus)
+
+    def test_the_guide_says_the_data_folder_is_the_one_the_push_envelope_reads(self):
+        guide = (WORKSHOP / "docs" / "setup.md").read_text(encoding="utf-8")
+        [row] = [line for line in guide.splitlines() if line.startswith("| `folders.data` |")]
+        for words in ("push envelope reads", "`revue-poussee/`", "`~/`", "without a space"):
+            with self.subTest(words):
+                self.assertIn(words, row)
 
     # (d)
     def test_check_sees_a_retouched_sheet_then_a_changed_setting(self):

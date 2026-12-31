@@ -5,7 +5,7 @@ and approved. It reads that file and a JSON export of the tickets, writes nothin
 before a push.
 
     python3 -I <version>/tools/queue_check.py <project>           # one line per gap
-    python3 -I <version>/tools/queue_check.py <project> --short   # one line in all, or nothing (morning report)
+    python3 -I <version>/tools/queue_check.py <project> --short   # one line in all, or nothing (report)
 
 Exit codes: 0 no gap, 1 gaps, 2 usage, 3 queue or export unreadable, malformed or too old, 78 settings refused.
 

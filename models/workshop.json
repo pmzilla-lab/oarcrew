@@ -1,0 +1,22 @@
+{
+ "process": {"rules": "docs/process/rules.md"},
+ "sandbox": {"signal": "/etc/workshop/sandbox-signal"},
+ "documents": {
+  "common_block": "docs/agents/common-block.md",
+  "features": "docs/features.md",
+  "orchestration": "docs/process/orchestration.md",
+  "test_strategy": "docs/test-strategy.md",
+  "installation": "docs/installation.md",
+  "front_checklist": "docs/front-checklist.md",
+  "application_slices": "docs/application-slices.md",
+  "audit_checks": "docs/audit-checks.md",
+  "consumer_section": "What the application will consume"
+ },
+ "folders": {
+  "workshop": "~/Workshop-Lab",
+  "data": "~/.workshop-data",
+  "security_method": "~/Workshop-Lab/security-method",
+  "local": ".workshop"
+ },
+ "project": {"application": "app", "workshop_label": "workshop", "variable_prefix": "WORKSHOP", "agent_tag": "Workshop"}
+}

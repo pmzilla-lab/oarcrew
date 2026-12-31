@@ -26,6 +26,11 @@
 # Une suite qui n'a lancé aucun test est rouge, même sortie en code 0 : en Python le nombre de la ligne « Ran », en shell et npm la somme des
 # deux groupes de ENGINE_COUNT_LINE. Sa ligne le dit quand le compte est lisible et vaut 0.
 #
+# Per-file durations (Python discovery suite): when the project has tools/file_times.py and "python3 -m tools.file_times --help" exits 0 within
+# 10 s, the suite runs as "python -m tools.file_times discover" from the project root, with RUN_ALL_FILE_TIMES_OUT set; its lines "file, tests,
+# seconds, ok|fail" (tabs) are appended after the run identifier and the suite name to RUN_ALL_FILE_DURATIONS (default: file_durations.tsv beside
+# DUREES_FICHIER; nothing when DUREES_FICHIER is empty). A recorder that fails after a good probe leaves the suite red. Its duties: docs/setup.md.
+#
 # Variables partagées avec le lanceur, sous leurs noms actuels : RACINE, NB, SU_NOM, SU_GENRE, SU_CHEMIN, SU_INTERP, SU_ABSENT, SU_SERIE, SU_CHEV,
 # SU_SANS, TACHES, DELAI, DEPS, BAVARD, RETRAIT, PHASE_SUITES, RUN, RUNNING, WRAP, les durées (DUREES_*), les échecs et les sorties rouges
 # (ECHECS_FICHIER, ROUGES_DIR, ROUGES_TEXTE), le journal (GENRE, DEBUT_TOTAL, DATE_DEBUT, IDENTIFIANT, POSTE, JOURNAL_COMPLETS, PRESENCE_DIR,
@@ -288,6 +293,8 @@ start_suite() {
   (
     local start_ms end_ms pid watchdog code timed_out=0 timeout_flag="$RUN/delai.$i"
     start_ms=$(horloge)
+    # Per-file durations: no RUN_ALL_FILE_* variable of the caller reaches a suite (this subshell only; show_suite still reads them).
+    unset ${!RUN_ALL_FILE_@}
     set -m
     local verbose=""
     [ "$PHASE_SUITES" != "$ENGINE_SKIP_PHASE" ] || verbose=-v   # each skip reason is printed, for the skip report
@@ -299,9 +306,26 @@ start_suite() {
         env ${RETRAIT[@]+"${RETRAIT[@]}"} PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUN/tmp.$i" PYTHONPATH="${SU_CHEMIN[$i]}${ENGINE_PYTHON_PATH:+:$ENGINE_PYTHON_PATH}${PYTHONPATH:+:$PYTHONPATH}" \
           uv run $DEPS python -W ignore -m unittest $verbose $test_ids >"$RUN/sortie.$i" 2>&1 &
       else
+      # The project's recorder of per-file durations runs the discovery when it is there and answers --help; plain unittest otherwise.
+      local discovery="-m unittest discover" times_out="" probe probe_guard
+      if [ -f tools/file_times.py ]; then
+        # The probe has its own process group and is recorded like a suite, so that an interruption stops it; killed after 10 s.
+        env ${RETRAIT[@]+"${RETRAIT[@]}"} PYTHONDONTWRITEBYTECODE=1 python3 -m tools.file_times --help </dev/null >/dev/null 2>&1 &
+        probe=$!
+        printf '%s' "$probe" > "$RUN/pid.$i"
+        ( sleep 10; kill -KILL -- "-$probe" ) >/dev/null 2>&1 &
+        probe_guard=$!
+        printf '%s' "$probe_guard" > "$RUN/garde.$i"
+        if { wait "$probe"; } 2>/dev/null; then
+          discovery="-m tools.file_times discover"; times_out="$RUN/file_times.$i"
+        fi
+        kill -TERM -- "-$probe_guard" >/dev/null 2>&1
+        { wait "$probe_guard"; } 2>/dev/null
+        kill -KILL -- "-$probe" >/dev/null 2>&1   # descendants left by the probe
+      fi
       # shellcheck disable=SC2086
-      env ${RETRAIT[@]+"${RETRAIT[@]}"} PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUN/tmp.$i" \
-        uv run $DEPS python -W ignore -m unittest discover $verbose -s "${SU_CHEMIN[$i]}" >"$RUN/sortie.$i" 2>&1 &
+      env ${RETRAIT[@]+"${RETRAIT[@]}"} PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUN/tmp.$i" ${times_out:+RUN_ALL_FILE_TIMES_OUT="$times_out"} \
+        uv run $DEPS python -W ignore $discovery $verbose -s "${SU_CHEMIN[$i]}" >"$RUN/sortie.$i" 2>&1 &
       fi
     elif [ "${SU_GENRE[$i]}" = npm ]; then
       # Suite npm : même relais, même groupe de processus. Les variables de la base retirées par RETRAIT (paires « -u NOM ») le sont ici par unset,
@@ -425,6 +449,12 @@ show_suite() {
   read -r code timed_out start_ms end_ms < "$RUN/fin.$i"
   MS=$(( end_ms - start_ms )); [ "$MS" -ge 0 ] || MS=0; DURATION_TEXT=$(duree "$MS")
   output=$(cat "$RUN/sortie.$i")
+  # Per-file durations, before any verdict so that a suite cut at its time limit keeps them. No durations file, nothing written; a failure changes nothing.
+  if [ -n "$DUREES_FICHIER" ] && [ -s "$RUN/file_times.$i" ]; then
+    local per_file=${RUN_ALL_FILE_DURATIONS:-$(dirname "$DUREES_FICHIER")/file_durations.tsv}
+    ( umask 077; mkdir -p "$(dirname "$per_file")" &&
+      PREFIX="$IDENTIFIANT"$'\t'"$name" LC_ALL=C awk -F'\t' 'NF == 4 { print ENVIRON["PREFIX"] "\t" $0 }' "$RUN/file_times.$i" >> "$per_file" ) 2>/dev/null || true
+  fi
   [ "$PHASE_SUITES" != "$ENGINE_SKIP_PHASE" ] || "$ENGINE_SKIP_REPORT" "$name" "$kind" "$output"
   if [ "$timed_out" -eq 1 ]; then
     noter_suite "$name" "$label" "$kind" "délai" ""

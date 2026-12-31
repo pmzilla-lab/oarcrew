@@ -10,7 +10,7 @@ import subprocess
 import unittest
 
 from fake_programs import KINDS
-from release_case import IDENTITY, NOTES, TAG, ReleaseCase
+from release_case import IDENTITY, NOTES, REAL_GIT, TAG, ReleaseCase
 
 
 class Published(ReleaseCase):
@@ -410,6 +410,18 @@ class Sending(Published):
         self.world(github="release vanishes")
         self.expect(self.publish(), 16)
 
+    def test_public_tag_on_another_commit_after_the_sending(self):
+        # the first push is the private label, the second the public commit with its tag
+        self.hook("git", "push", "run", nth=2, argv=[REAL_GIT, "-C", str(self.public_remote), "update-ref", f"refs/tags/{TAG}", self.before])
+        self.expect(self.publish(), 16, "sent, but the public reading fails")
+        self.assertEqual([call["public"] for call in self.calls("git", "push")], [False, True])
+        self.assertEqual(self.git(self.public_remote, "rev-parse", "main^"), self.before)   # the public commit was sent
+        self.assertEqual(self.git(self.public_remote, "rev-parse", TAG), self.before)
+        kinds = [line.split("\t")[1] for line in (self.installed / "journal.tsv").read_text(encoding="utf-8").splitlines()
+                 if TAG in line]
+        self.assertIn("start", kinds)
+        self.assertNotIn("done", kinds)
+
     def test_cut_after_each_step(self):
         """A complete run gives the steps; a new world is then cut after each of them, and the command launched again."""
         self.expect(self.publish(), 0)
@@ -433,6 +445,127 @@ class Sending(Published):
                 self.assertIn(again.returncode, (0, 78) if command == "release create" else (0,), again.all)
                 self.assertEqual(len(self.public_pushes()), 1)
                 self.assert_published(candidate, former)
+
+
+class ExistingPrivateTag(Published):
+    """The private repository already holds the tag of the version, as the workshop push leaves it (same repository, same name)."""
+
+    def setUp(self):
+        super().setUp()
+        self.candidate = self.ready()
+        self.before = self.former()
+
+    def tag_in(self, folder, commit):
+        self.git(folder, "tag", "-a", TAG, "-m", TAG, commit)
+
+    def private_tags(self):
+        """{place: object of the tag} for the places that hold it: the local repository and the private remote."""
+        found = {}
+        for place, folder in (("local", self.repo), ("remote", self.private_remote)):
+            line = self.git(folder, "for-each-ref", "--format=%(objectname)", f"refs/tags/{TAG}")
+            if line:
+                found[place] = line
+        return found
+
+    def existing(self, places, commit):
+        if places == ("remote",):
+            self.tag_in(self.private_remote, commit)
+        else:
+            self.tag_in(self.repo, commit)
+            if "remote" in places:
+                self.git(self.repo, "push", "--quiet", "origin", f"refs/tags/{TAG}")
+        return self.private_tags()
+
+    def assert_accepted(self, places):
+        held = self.existing(places, self.candidate)
+        self.expect_candidate(self.candidate)
+        self.assertEqual(self.private_tags(), held)   # the dry run writes nothing
+        self.expect(self.publish(), 0)
+        after = self.private_tags()
+        self.assertEqual({place: after.get(place) for place in held}, held)   # neither recreated nor moved
+        for folder in (self.repo, self.private_remote):
+            if self.git(folder, "tag", "-l", TAG):
+                self.assertEqual(self.git(folder, "rev-parse", TAG + "^{commit}"), self.candidate)
+        public = self.git(self.public_remote, "rev-parse", "main")
+        self.assertEqual(self.git(self.public_remote, "rev-parse", "main^"), self.before)
+        self.assertEqual(self.git(self.public_remote, "rev-parse", TAG + "^{commit}"), public)
+        self.assertEqual(list(self.releases()), [TAG])
+
+    def assert_refused(self, places):
+        self.existing(places, self.start)
+        outside, held = self.outside_state(), self.private_tags()
+        self.expect_not_ready(f"private tag already present: {TAG}")
+        self.expect(self.publish(), 78, f"private tag already present: {TAG}")
+        self.assertEqual((self.outside_state(), self.private_tags()), (outside, held))
+
+    def test_tag_on_the_published_commit_in_both_places_is_accepted(self):
+        self.assert_accepted(("local", "remote"))
+
+    def test_remote_tag_alone_on_the_published_commit_is_accepted(self):
+        self.assert_accepted(("remote",))
+
+    def test_local_tag_alone_on_the_published_commit_is_accepted(self):
+        self.assert_accepted(("local",))
+
+    def test_tag_on_another_commit_in_both_places_is_refused(self):
+        self.assert_refused(("local", "remote"))
+
+    def test_remote_tag_alone_on_another_commit_is_refused(self):
+        self.assert_refused(("remote",))
+
+    def test_local_tag_alone_on_another_commit_is_refused(self):
+        self.assert_refused(("local",))
+
+    def test_refused_sending_leaves_the_existing_private_tag(self):
+        held = self.existing(("local", "remote"), self.candidate)
+        self.world(push="moved")
+        self.expect(self.publish(), 15)
+        self.assertNotIn(TAG, self.refs(self.public_remote))
+        self.assertEqual(self.private_tags(), held)
+
+    def assert_refused_sending_restores(self, place):
+        held = self.existing((place,), self.candidate)
+        self.world(push="moved")
+        self.expect(self.publish(), 15, "sending refused by the public repository")
+        self.assertNotIn(TAG, self.refs(self.public_remote))
+        self.assertEqual(self.private_tags(), held)
+
+    def test_refused_sending_with_only_the_local_tag_kept(self):
+        self.assert_refused_sending_restores("local")
+
+    def test_refused_sending_with_only_the_remote_tag_kept(self):
+        self.assert_refused_sending_restores("remote")
+
+    def test_new_candidate_after_a_cut_sending_is_refused_on_the_kept_tag_before_the_question(self):
+        held = self.existing(("local", "remote"), self.candidate)
+        self.world(hooks=[{"program": "git", "command": "commit", "nth": 1, "do": "kill"}])
+        self.assertEqual(self.publish().returncode, -9)
+        self.world()
+        later = self.commit({"app/bikes.py": "BIKES = 5\n"})
+        self.review(self.candidate, later)
+        self.record(later)
+        outside = self.outside_state()
+        self.expect_not_ready(f"private tag already present: {TAG}")
+        done = self.publish()
+        self.expect(done, 78, f"private tag already present: {TAG}")
+        self.assertNotIn("(y / n)", done.stdout)
+        self.assertEqual(self.private_tags(), held)
+        self.assertEqual(self.outside_state(), outside)
+
+    def test_refused_sending_leaves_the_tag_someone_else_set_on_the_same_commit(self):
+        other = self.tmp / "outside/other"
+        self.git(self.tmp, "clone", "--quiet", str(self.private_remote), str(other))
+        self.git(other, "tag", "-a", TAG, "-m", "set by someone else", self.candidate)
+        self.git(other, "push", "--quiet", "origin", f"refs/tags/{TAG}:refs/elsewhere/{TAG}")
+        self.git(self.repo, "fetch", "--quiet", "--no-tags", "origin", f"refs/elsewhere/{TAG}")
+        theirs = self.git(other, "rev-parse", f"refs/tags/{TAG}")
+        # the second push is the public one: while it is refused, both private tags are replaced by another tag object
+        replace = [{"program": "git", "command": "push", "nth": 2, "do": "run",
+                    "argv": [REAL_GIT, "-C", str(folder), "update-ref", f"refs/tags/{TAG}", theirs]}
+                   for folder in (self.repo, self.private_remote)]
+        self.world(push="moved", hooks=replace)
+        self.expect(self.publish(), 15)
+        self.assertEqual(self.private_tags(), {"local": theirs, "remote": theirs})
 
 
 class Fixtures(ReleaseCase):

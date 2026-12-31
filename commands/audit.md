@@ -9,7 +9,7 @@ Repository audit: $ARGUMENTS
 
 Recommended model: Sonnet for the default mode (the header sets it); Opus for `complet` (start the session under Opus, or pass `model: "opus"` to the agents of that mode).
 
-Language: this command is written in English, but serve the user in THEIR language (French by default when their request is in French).
+Language: this command is written in English; serve the user in the language of `user.language` (`workshop.json`); when it is absent, answer in the language of the request and write files in English.
 
 Two modes, chosen by the first word of the arguments. No argument: default mode. `complet`: full mode.
 
@@ -30,7 +30,7 @@ If the key `process.rules` or its file `{{process.rules}}` is missing: stop, say
 
 Run these six checks, in this order, and report what you find:
 
-1. **State for the night.** `git branch --show-current`, `git status --short`, commits not pushed (`git log @{u}..` when an upstream exists, else `git log origin/main..`), `git branch --no-merged main`, `git stash list`. The scheduled jobs run the run tree, not the development checkout: read `bash {{tools.run_tree}} status` and report the run tree first. A missing run tree (exit 4), a run tree on a branch or off the history of `main` (exit 6) or with local changes (exit 5) is a numbered finding whose action is for the user: `bash {{tools.run_tree}} update` (or `create` when it is missing); you run neither. A run tree behind `main` (exit 8) is not a finding and asks no action: the automatic pass catches it up at its next pass; report it in one line, as caught up by the automatic pass. The development checkout's branch is not a risk for the night: a work branch there with a clean run tree at the tip of `main` is reported as no risk for the scheduled runs.
+1. **State for the scheduled runs.** `git branch --show-current`, `git status --short`, commits not pushed (`git log @{u}..` when an upstream exists, else `git log origin/main..`), `git branch --no-merged main`, `git stash list`. The scheduled jobs run the run tree, not the development checkout: read `bash {{tools.run_tree}} status` and report the run tree first. A missing run tree (exit 4), a run tree on a branch or off the history of `main` (exit 6) or with local changes (exit 5) is a numbered finding whose action is for the user: `bash {{tools.run_tree}} update` (or `create` when it is missing); you run neither. A run tree behind `main` (exit 8) is not a finding and asks no action: the automatic pass catches it up at its next pass; report it in one line, as caught up by the automatic pass. The development checkout's branch is not a risk for the scheduled runs: a work branch there with a clean run tree at the tip of `main` is reported as no risk for them.
 2. **OpenSpec changes not archived.** For each change under `openspec/changes/` except `archive/`: ticked tasks over total, and whether it looks ready to archive (all ticked, merged).
 3. **Documentation.** Read `{{folders.local}}/audit/dernier-commit` (if absent, say so and use the last 20 commits). List the files changed since (`git diff --name-only <hash>..HEAD`, plus uncommitted and untracked files). For each changed command, project assistant, tool, rule or spec, check that `README.md` and `{{documents.installation}}` still describe it correctly (targeted grep, not full reads).4. **Own checks.** Own checks of the project: those of {{documents.audit_checks}}; file names are compared after Unicode NFC normalization (`unicodedata.normalize("NFC", name)`).
 5. **Identifier scanner.** For each file changed or untracked and not ignored, run `uv run {{tools.identifier_scan}} --fichier <file>` and report the files with a hit (never copy the identifier found).
@@ -41,7 +41,7 @@ Run these six checks, in this order, and report what you find:
 Same rules. Launch one agent per domain in parallel, in a single message, each with `model: "opus"`, each read-only and briefed with the rules above (it knows nothing else):
 
 - (a) Documentation: README, `docs/`, checked against `openspec/specs/` (they prevail) and `git log`: what is false, outdated, duplicated or missing (OpenSpec, hooks, agents, model rule, the own checks of the project, in {{documents.audit_checks}}).
-- (b) Code: `tools/` and root scripts never called (by another script, a test, `.claude/settings.json`, a command or agent of `.claude/`, the launchd plists, the `{{folders.workshop}}/*.py` links: check their targets with `ls -l`), dead options and functions.
+- (b) Code: `tools/` and root scripts never called (by another script, a test, `.claude/settings.json`, a command or agent of `.claude/`, the files of the scheduled tasks, the `{{folders.workshop}}/*.py` links: check their targets with `ls -l`), dead options and functions.
 - (c) Tests: orphan tests, duplicates, tests of removed code, suites missing from `{{tools.suites}}`. Do not touch `openspec/test-gaps.md`.
 - (d) Configuration: `.claude/` (commands, agents, settings), `.gitignore`, OpenSpec changes and specs, backup files of `{{folders.local}}/` by name.
 

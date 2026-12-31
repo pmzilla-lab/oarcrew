@@ -26,10 +26,23 @@ ETAPE_NOM="modele-geste"; ETAPE_VERSION="v1"
 ETAPE_DIR="${ETAPE_DIR:?steps folder}"
 A_BLANC="${ETAPE_A_BLANC:-0}"
 STEP_PASSWORD_PREFIX=(); STEP_PASSWORD_NAMES=()
+STEP_FAMILY="other"   # reserved, machine (frozen copies and settings), other, or a reserved subject added by the project
 
-# ===== DEBUT DU BLOC ===== (marqueur : BLOC-GESTE v2)
+# ===== DEBUT DU BLOC ===== (marqueur : BLOC-GESTE v3)
 case "$ETAPE_DIR" in /*) ;; *) ETAPE_DIR="$PWD/$ETAPE_DIR" ;; esac   # chemin absolu : le corps peut changer de dossier
 JOURNAL="$ETAPE_DIR/$ETAPE_NOM-$(date +%Y%m%d-%H%M%S).log"
+# Launch log: one line per launch by the author, none in a session or without a terminal. Decided here, written by fin().
+LAUNCH_LOG=""
+[[ -z "${CLAUDECODE+set}" && -t 0 ]] && LAUNCH_LOG="$ETAPE_DIR/launches.tsv"
+record_launch() {   # date, name, family, real or dry-run, code; a failure is one warning and keeps the code
+  [ -n "$LAUNCH_LOG" ] || return 0
+  local mode="real" family="${STEP_FAMILY:-other}" name="$ETAPE_NOM"
+  [ "$A_BLANC" != "1" ] || mode="dry-run"
+  family="${family//[^A-Za-z0-9._-]/_}"; name="${name//[^A-Za-z0-9._-]/_}"
+  { printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$name" "$family" "$mode" "$code" >> "$LAUNCH_LOG"; } 2>/dev/null ||
+    { print -r -- "warning: launch not recorded in launches.tsv" >&3; } 2>/dev/null
+  return 0
+}
 # Dossier des étapes absent, fichier ou non inscriptible : refus avant toute action, rien de modifié, code 78. La preuve est la création du journal.
 { [ -d "$ETAPE_DIR" ] && [ -w "$ETAPE_DIR" ] && [ -x "$ETAPE_DIR" ] && { : >> "$JOURNAL"; } 2>/dev/null; } || { printf 'pas encore prêt : dossier des étapes absent ou non inscriptible : %s\n' "$ETAPE_DIR" >&2; exit 78; }
 JOURNAL_ID="$(ls -di "$JOURNAL")"; journal_ok=1
@@ -95,6 +108,7 @@ fin() {
     ecrire "code $code ($etat)"
     ecrire "Tu peux dire « fait » au chef d'orchestre."
   fi
+  record_launch
   [ "$A_BLANC" = "1" ] || osascript -e "display notification \"$ETAPE_NOM : code $code ($etat)\" with title \"étapes\" sound name \"Glass\"" >/dev/null 2>&1
   exit "$code"
 }

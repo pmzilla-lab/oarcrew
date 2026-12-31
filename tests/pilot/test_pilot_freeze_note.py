@@ -185,6 +185,14 @@ class Notes(unittest.TestCase):
         self.assertEqual(r.returncode, 6)
         self.assertEqual(self.labo.fichiers_notes(), [])
 
+    def test_check_impossible_with_an_unreadable_names_list(self):
+        self.labo.noms.chmod(0o000)
+        self.addCleanup(self.labo.noms.chmod, 0o600)
+        r = self.labo.pilot("note", A.BRANCHE_PROPRE, "en attente de revue")
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("pilot : contrôle de la note impossible", r.stderr)
+        self.assertEqual(self.labo.fichiers_notes(), [])
+
     def test_aucun_worktree(self):
         r = self.labo.pilot("note", "feat/inconnue", "en attente de revue")
         self.assertEqual(r.returncode, 7)

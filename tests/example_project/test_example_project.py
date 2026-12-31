@@ -19,7 +19,7 @@ from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parents[2]
 # Closed list: a new file of tools/ needs a step in this example before it is added here.
-TOOLS = ["after_push.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delais_livraison.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "mesures_auteur.py", "mesures_auteur_messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "third_party_skill_check.py", "tickets_export.py", "workshop_settings.py", "yaml_strict.py"]
+TOOLS = ["after_push.py", "author_measures.py", "author_measures_messages.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delivery_lead_times.py", "edition_trial.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "third_party_skill_check.py", "ticket_life.py", "tickets_export.py", "workshop_key.py", "workshop_settings.py", "yaml_strict.py"]
 LAUNCHER = "tests/suite_engine/fictitious_launcher.sh"
 # The folders of the workshop that install_sheets reads.
 SHEET_FOLDERS = ("agents", "commands", "skills", "docs/agents")
@@ -87,9 +87,9 @@ NIGHT_SETTINGS = {
 READ_DELAYS = """
 import datetime, json, sys
 sys.path.insert(0, sys.argv[1])
-import delais_livraison
+import delivery_lead_times
 limits = [datetime.datetime.fromisoformat(text) for text in ("2026-12-09T00:00:00+00:00", "2026-12-10T00:00:00+00:00")]
-found = delais_livraison.delais(".", limits)
+found = delivery_lead_times.delais(".", limits)
 print(json.dumps([[one["change"], one["spec_fusion"]] for one in found["fusions"]]))
 """
 
@@ -110,6 +110,22 @@ READ_YAML = (
     'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import yaml_strict as y; '
     'p = Path("rates.yaml"); print(y.charger(p.read_text(encoding="utf-8"), p.name))'
 )
+# The tracker of the example: the two commands of the ticket settings, on a JSON file of the project.
+TRACKER = """
+import json, sys
+with open("tickets.json", encoding="utf-8") as stream:
+    data = json.load(stream)
+if sys.argv[1] == "read":
+    print(json.dumps(data))
+else:
+    change = json.load(sys.stdin)
+    [ticket] = [one for one in data["issues"] if one["number"] == change.pop("number")]
+    if "comment" in change:
+        ticket["comments"].append(change.pop("comment"))
+    ticket.update(change)
+    with open("tickets.json", "w", encoding="utf-8") as stream:
+        json.dump(data, stream)
+"""
 # What the two controls of a gesture call outside the project, and the notification of the end block: fakes, so nothing of this Mac is read or shown.
 FAKES = {"pgrep": "#!/bin/sh\nexit 1\n", "docker": "#!/bin/sh\nexit 0\n", "osascript": "#!/bin/sh\nexit 0\n"}
 SEARCH_SUITES = """
@@ -405,7 +421,7 @@ class ExampleProject(unittest.TestCase):
         tools = self.installed_tools()
         own = self.project / "tools"
         own.mkdir()
-        for name in ("nuit_trunk.py", "delais_livraison.py", "night_settings.py"):
+        for name in ("nuit_trunk.py", "delivery_lead_times.py", "night_settings.py"):
             shutil.copyfile(tools / name, own / name)
         self.add("tools/night_settings.json", json.dumps(NIGHT_SETTINGS))
         return own
@@ -449,7 +465,7 @@ class ExampleProject(unittest.TestCase):
         """The morning measures and the night file, with the places of the project and the two companions it gives."""
         own = self.lay_night_tools()
         tools = self.version / "tools"
-        for name in ("mesures_auteur.py", "mesures_auteur_messages.py", "night_file.py", "night_file_messages.py", "lab_paths.py", "messages.py"):
+        for name in ("author_measures.py", "author_measures_messages.py", "night_file.py", "night_file_messages.py", "lab_paths.py", "messages.py", "workshop_settings.py"):
             shutil.copyfile(tools / name, own / name)
         for name in ("backlog", "echappements"):
             shutil.copyfile(WORKSHOP / "tests" / "night_file" / "companions" / f"{name}.py", own / f"{name}.py")
@@ -461,7 +477,7 @@ class ExampleProject(unittest.TestCase):
         return own
 
     def test_morning_measures_of_the_project(self):
-        script = self.lay_more_night_tools() / "mesures_auteur.py"
+        script = self.lay_more_night_tools() / "author_measures.py"
         (self.tmp / "steps").mkdir()
         done = self.run_command(sys.executable, "-I", "-B", script, "bilan", "--jour", "2026-12-05", "--language", "en", extra={"BIKE_DATA": str(self.tmp / "data")})
         self.assertEqual(
@@ -469,7 +485,7 @@ class ExampleProject(unittest.TestCase):
             [
                 "Merges since yesterday's watch: 0 (automatic 0, by the author 0)",
                 "Spec to production delay over 14 days: no measured merge",
-                "Author's gestures on 2026-12-05: 0 (trains 0, questions 0, scripts 0, answers 0)",
+                "scripts launched by the author: not measured",
             ],
         )
 
@@ -629,17 +645,20 @@ class ExampleProject(unittest.TestCase):
         self.assertIn("code 0 (OK)", finish(0))
         self.assertIn("code 3 (ÉCHEC)", finish(3))
 
-    def test_push_of_a_branch_then_its_worktree_removed_and_its_ticket_closed(self):
+    def test_push_of_a_branch_then_its_worktree_removed_and_its_ticket_delivered_by_the_pass(self):
         """The step file, the settings and the copies are those the setup guide says; the remote is a local bare repository."""
         tools = self.installed_tools()
         own = self.project / "tools"
         (own / "etapes").mkdir(parents=True)
-        for name in ("after_push.py", "workshop_settings.py", "etapes/modele-geste.zsh", "etapes/corps-poussee.zsh"):
+        for name in ("after_push.py", "ticket_life.py", "workshop_settings.py", "etapes/modele-geste.zsh", "etapes/corps-poussee.zsh"):
             shutil.copyfile(tools / name, own / name)
         guide = (WORKSHOP / "docs" / "setup.md").read_text(encoding="utf-8")
         [settings] = [body for body in re.findall(r"^```json\n(.*?)^```$", guide, re.M | re.S) if '"after_push"' in body]
         self.add("workshop.json", settings)
-        self.add("ci/ticket.py", 'import sys\nwith open("tickets.log", "a", encoding="utf-8") as log:\n    print(*sys.argv[1:], file=log)\n')
+        self.add("ci/ticket.py", TRACKER)
+        self.add("tickets.json", json.dumps({"date": "2026-12-11", "releases": [], "issues": [
+            {"number": 4, "title": "R-4 repair the bell", "state": "open", "status": "Code", "milestone": None, "parent": None,
+             "blocked_by": [], "rank": None, "expected": None, "comments": [], "reopened_at": None, "status_changed_at": None}]}))
         identity = ("-c", "user.name=Bike Rental", "-c", "user.email=rental@example.invalid")
         worktree = self.tmp / "repair"
 
@@ -655,7 +674,7 @@ class ExampleProject(unittest.TestCase):
         git("worktree", "add", "--quiet", "-b", "repair", worktree)
         (worktree / "bell.txt").write_text("repaired\n", encoding="utf-8")
         git("add", "bell.txt", cwd=worktree)
-        git("commit", "--quiet", "-m", "bell", cwd=worktree)
+        git("commit", "--quiet", "-m", "R-4 bell", cwd=worktree)
         [tip] = git("rev-parse", "repair")
 
         head = (own / "etapes" / "modele-geste.zsh").read_text(encoding="utf-8").split("# ===== CORPS DU FICHIER =====")[0]
@@ -664,7 +683,7 @@ class ExampleProject(unittest.TestCase):
             "STEP_PASSWORD_PREFIX=(BIKE_PASSWORD); STEP_PASSWORD_NAMES=(BIKE_PASSWORD)",
         )
         body = (own / "etapes" / "corps-poussee.zsh").read_text(encoding="utf-8")
-        for name, value in (("REPO", self.project), ("BR", "repair"), ("TIP", tip), ("TICKET", "BIKE-4")):
+        for name, value in (("REPO", self.project), ("BR", "repair"), ("TIP", tip), ("TICKET", "R-4")):
             body = body.replace(f'{name}=""', f'{name}="{value}"', 1)
         self.add("steps/push.zsh", head + "# ===== CORPS DU FICHIER =====\n" + body)
         path = os.pathsep.join([self.fake_path().split(os.pathsep)[0], os.path.dirname(sys.executable), self.environment["PATH"]])
@@ -673,7 +692,17 @@ class ExampleProject(unittest.TestCase):
 
         self.assertEqual(git("rev-parse", "main", cwd=self.tmp / "remote.git"), [tip])
         self.assertFalse(worktree.exists())
-        self.assertEqual((self.project / "tickets.log").read_text(encoding="utf-8").splitlines(), ["close BIKE-4"])
+        self.assertEqual(git("rev-parse", "archive/repair"), [tip])
+        self.assertEqual(git("for-each-ref", "refs/heads/repair"), [])
+
+        def ticket():
+            """Status, state and comments of the ticket, the hidden mark of each comment left out."""
+            [found] = json.loads((self.project / "tickets.json").read_text(encoding="utf-8"))["issues"]
+            return found["status"], found["state"], [re.sub(r"^<!--.*?-->\s*", "", text, flags=re.S) for text in found["comments"]]
+
+        self.assertEqual(ticket(), ("Code", "open", [f"On main: {tip[:7]}"]))
+        self.lines(self.run_command(sys.executable, "-I", "-B", own / "ticket_life.py", "passed", "--commit", tip, extra=extra), 0)
+        self.assertEqual(ticket(), ("Delivered", "closed", [f"On main: {tip[:7]}"]))
 
     def test_refusal_rules_assembled_then_one_written_twice(self):
         own, _ = self.lay_gesture_tools()
@@ -738,12 +767,13 @@ class ExampleProject(unittest.TestCase):
 
     def test_push_command_laid_by_the_owner_stays_off(self):
         tools = self.installed_tools()
-        programs = dict.fromkeys(("git", "security", "ssh", "ssh_agent", "ssh_add"), "/usr/bin/true")
+        programs = dict.fromkeys(("git", "security", "ssh", "ssh_agent", "ssh_add", "gh"), "/usr/bin/true")
         settings = {
             "active": False, "remote_url": "ssh://bike.invalid/rental.git", "anonymous_url": "https://bike.invalid/rental.git",
             "control_url": "https://bike.invalid/public.git", "workshop_repository": str(self.project), "reviews_folder": str(self.project),
             "masked_address": "rental@example.invalid", "keychain_service": "bike-push", "suite_path": "/usr/bin:/bin",
             "copies_folder": str(self.tmp / "copies"), "suites_time_limit": 60, "refused_commits": [],
+            "installed_versions": str(self.versions),
             "scan_command": ["/usr/bin/true"], "scan_environment": {}, "programs": programs,
         }
         for name, text in (("push.json", json.dumps(settings)), ("suites.json", "{}"), ("pre-push", "#!/bin/sh\nexit 0\n"), ("hosts", "none\n")):
@@ -756,6 +786,24 @@ class ExampleProject(unittest.TestCase):
         checked = self.run_command(sys.executable, "-I", "-B", folder / "push_workshop.py", "--check", "0" * 40)
         self.assertEqual(self.lines(checked, 95), ["push_workshop: not in service yet (code 95)"])
         self.assertFalse((self.tmp / "copies").exists())
+
+    def test_publication_key_dry_run_lists_the_keys_and_creates_nothing(self):
+        """The author's key step, from the installed version; the release service is a fake that lists one read-only key."""
+        tools = self.installed_tools()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "gh").write_text(
+            '#!/bin/sh\n[ "$2" = view ] && exit 0\n[ "$3" = list ] || exit 1\necho \'[{"id": 1, "title": "reader", "readOnly": true}]\'\n', encoding="utf-8")
+        (outside / "gh").chmod(0o755)
+        programs = dict.fromkeys(("git", "security", "ssh", "ssh_agent", "ssh_add", "ssh_keygen"), "/usr/bin/false")
+        programs["gh"] = str(outside / "gh")
+        settings = {"remote_url": "ssh://bike.invalid/bike/rental.git", "keychain_service": "bike-push", "programs": programs}
+        (outside / "key.json").write_text(json.dumps(settings), encoding="utf-8")
+        done = self.run_command(sys.executable, "-I", "-B", tools / "workshop_key.py", "--dry-run", "--settings", outside / "key.json",
+                                "--other", "ssh://bike.invalid/bike/other.git")
+        listed, said = self.lines(done, 0)
+        self.assertEqual(listed, "workshop_key: key reader: read-only")
+        self.assertIn("dry run: would create the write key", said)
 
 
     def test_release_candidate_proven_then_a_frozen_file_changed(self):
@@ -827,6 +875,35 @@ class ExampleProject(unittest.TestCase):
             settings_file.write("\n")
         self.lines(publication("dry-run"), 12)
         self.assertEqual(git("tag", "-l"), [])
+
+    def test_edition_trial_green_then_a_demo_that_stops_halfway(self):
+        script = self.installed_tools() / "edition_trial.py"
+        edition, result = self.tmp / "edition", self.tmp / "trial.json"
+        edition.mkdir()
+        (edition / "install.sh").write_text("echo ready > installed\n", encoding="utf-8")
+        demo = edition / "demo.sh"
+        demo.write_text("[ -f installed ] || exit 7\necho 'demo: bike rented'\n", encoding="utf-8")
+        self.add("workshop.json", json.dumps({"edition_trial": {
+            "install": ["/bin/sh", "install.sh"], "demo": ["/bin/sh", "demo.sh"], "demo_done": "demo: bike rented",
+            "path": "/usr/bin:/bin", "time_limit": 30,
+        }}))
+
+        def trial():
+            return self.run_command(sys.executable, "-I", "-B", script, "--root", self.project, "--commit", self.commit,
+                                    "--edition", edition, "--result", result)
+
+        green = self.lines(trial(), 0)
+        self.assertEqual(green, ["demo: bike rented", "edition_trial: green: install green, demo green"])
+        found = json.loads(result.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(found), ["commit", "edition", "verdict"])
+        self.assertEqual((found["commit"], found["verdict"]), (self.commit, "green"))
+        self.assertEqual(sorted(path.name for path in edition.iterdir()), ["demo.sh", "install.sh"])
+
+        demo.write_text("[ -f installed ] || exit 7\n", encoding="utf-8")
+        red = self.lines(trial(), 1)
+        self.assertEqual(red[-1], "edition_trial: red: install green, demo red (last line missing)")
+        self.assertEqual(json.loads(result.read_text(encoding="utf-8"))["verdict"], "red")
+        self.assertEqual(list((self.tmp / "tmp").iterdir()), [], "the folder of the trial is left")
 
     def test_return_code_kept_then_lost(self):
         tools = self.installed_tools()

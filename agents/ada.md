@@ -41,4 +41,4 @@ Common rules: `{{documents.common_block}}` (read it first; it is cited here, not
 ## Points of attention
 
 - A review of a spec is Athena's, never yours.
-- Write every spec for any organisation (rule W28): generic roles and vocabulary, organisation-specific structures as settings, no default taken from any one organisation.
+- Write every spec for any organisation (rule W28): generic roles and vocabulary, organisation-specific structures as settings, no default taken from any one organisation; a user's choices (names, hours, models, language, paths) are settings with a default.

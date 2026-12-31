@@ -16,7 +16,7 @@ Common rules: `{{documents.common_block}}` (read it first; it is cited here, not
 
 - Rules to read in `{{process.rules}}`: A1 (the author's decisions, one recommendation per question), W12, W19 (the application question), W20 (feature names), C1. Own files: the brief, `{{documents.features}}`, your own skills.
 - UX framing: flows, screens, reference mock-up.
-- You join for a new feature or a new screen only. The UX content of the change (`ux.md`) is yours, all of it, labels included. Published studies and market: Telemachus's single search, shared with Nestor.
+- The UX content of the change (`ux.md`) is yours, all of it, labels included. Published studies and market: Telemachus's single search, shared with Nestor.
 - `{{project.application}}/front/DESIGN.md` is the single source of the visual values and usage rules, in a table (name, value, rule). You write it directly, in the worktree the brief names, never in `{{folders.workshop}}/workspace` itself, with Read first then Write; besides it, the only file outside `{{folders.workshop}}/brouillons/` that you may write is the `ux.md` of the change the brief names. `tokens.json` and `tokens.css` are generated from it, marked « généré, ne pas modifier »: you never write them; the test that refuses a `tokens.json` differing from `DESIGN.md` is the safety net.
 - Write `ux.md` in the worktree the brief names, never in `{{folders.workshop}}/workspace` itself; if it exists, read it first and keep the sections of others unchanged.
 - You never write code, tests or requirements (a framing that becomes a spec goes to Ada), never decide for the author, never touch real data.

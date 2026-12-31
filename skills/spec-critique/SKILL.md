@@ -26,7 +26,7 @@ One round per spec (T3 of the process rules); a second only for a protection blo
 - The same thing named two ways, or one name for two things; two requirements that say the same.
 - An untestable requirement: a quality word (fast, simple, secure, robust) with no measurable value; a success measure that cannot be obtained.
 - A technical slicing where W18 wants a functional one.
-- A requirement that assumes one organisation (hard-coded role, level, vocabulary or tracker) (W28); a new name that should be in English and is not (W29: everything is in English except content in the user's language; a new database name too).
+- A requirement that assumes one organisation (hard-coded role, level, vocabulary or tracker) (W28), or that fixes one user's name, hour, model, language or path (W28 too: the correction is a setting with a default); a new name that should be in English and is not (W29: everything is in English except content in the user's language; a new database name too).
 
 ### Pass 3: proof and restraint
 

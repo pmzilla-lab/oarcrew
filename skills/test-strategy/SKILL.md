@@ -30,7 +30,7 @@ A short session with one mission, "explore <target> with <data or conditions> to
 
 ## Final opinion
 - **Ready**: every scenario has a green test and nothing important is left.
-- **Ready with reservations**: name each remaining risk. Reservations go to the morning report and hold nothing.
+- **Ready with reservations**: name each remaining risk. Reservations go to the report and hold nothing.
 - **Not ready**: a scenario has no green test, or a test was skipped, weakened or changed without being listed. It returns the work to the developer (code) or to you (test).
 
 One page at most: the results actually read, scenarios covered, skipped tests, what was not verified, remaining risks. Green tests do not prove the absence of defects.

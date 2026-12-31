@@ -430,10 +430,10 @@ class DelaisDeBoutEnBout(AvecDossier):
 
     def mesures(self):
         sys.path.insert(0, str(TOOLS))
-        import delais_livraison
+        import delivery_lead_times
         import night_file
         plage = (night_file.lire_heure("2026-11-26 22:00"), night_file.lire_heure("2026-11-27 07:00"))
-        return delais_livraison.delais(self.ws, plage)
+        return delivery_lead_times.delais(self.ws, plage)
 
     def test_appariement_par_nom_de_branche(self):
         self.fusion_de_spec("alpha", "2026-11-25T10:00:00-0500")
@@ -520,19 +520,19 @@ class DelaisDeBoutEnBout(AvecDossier):
     def test_merge_without_own_commit_medians_without_none(self):
         """Médianes à None (aucun commit propre sur toutes les fusions appariées) : la ligne imprime un tiret, jamais « None » ; un vrai Git ne produit pas ce cas, d'où le dictionnaire fourni."""
         sys.path.insert(0, str(TOOLS))
-        import delais_livraison
+        import delivery_lead_times
         import night_file
         from messages import Messages
         plage = (night_file.lire_heure("2026-11-26 22:00"), night_file.lire_heure("2026-11-27 07:00"))
         heure = plage[0].timestamp()
         fusion = {"fusion": heure, "sommet": "0123456789ab", "change": "sigma", "branche": "feature/sigma", "spec": heure, "premier": None, "spec_premier": None, "premier_fusion": None, "spec_fusion": 38.0}
         faux = {"fusions": [fusion], "sans_change": 0, "medianes": {"spec_premier": None, "premier_fusion": None, "spec_fusion": 38.0, "n": 1}}
-        original = delais_livraison.delais
-        delais_livraison.delais = lambda ws, p: faux
+        original = delivery_lead_times.delais
+        delivery_lead_times.delais = lambda ws, p: faux
         try:
             bloc, problemes = night_file.section_delais(self.ws, plage, Messages(night_file.CATALOGS, "fr"))
         finally:
-            delais_livraison.delais = original
+            delivery_lead_times.delais = original
         texte = "\n".join(bloc)
         self.assertFalse(problemes)
         self.assertIn("aucun commit propre", texte)
@@ -547,13 +547,13 @@ class DelaisDeBoutEnBout(AvecDossier):
 
     def test_git_failing_section_impossible_and_code_1(self):
         sys.path.insert(0, str(TOOLS))
-        import delais_livraison
+        import delivery_lead_times
         import night_file
         from messages import Messages
         absent = self.dossier / "absent"
         plage = (night_file.lire_heure("2026-11-26 22:00"), night_file.lire_heure("2026-11-27 07:00"))
-        with self.assertRaises(delais_livraison.DelaisImpossible):
-            delais_livraison.delais(absent, plage)
+        with self.assertRaises(delivery_lead_times.DelaisImpossible):
+            delivery_lead_times.delais(absent, plage)
         bloc, problemes = night_file.section_delais(absent, plage, Messages(night_file.CATALOGS, "fr"))
         self.assertTrue(problemes)
         self.assertIn(self.TITRE, bloc)
