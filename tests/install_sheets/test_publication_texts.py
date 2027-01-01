@@ -66,7 +66,8 @@ class Guide(unittest.TestCase):
         self.assertRegex(lines[0], r"^gh repo deploy-key delete .*(--repo|-R) ")
 
     def test_the_guide_has_no_second_push_form(self):
-        self.assertNotIn("--second", text("docs/setup.md"))
+        # Any "--second" is banned except the whole flag "--seconds", the duration option of the test-run record.
+        self.assertNotRegex(text("docs/setup.md"), r"--second(?!s(?![\w-]))")
         self.assertNotIn("--release-published", text("docs/setup.md"))
 
     def test_the_guide_says_how_a_laying_is_separated_and_what_is_handed_over(self):

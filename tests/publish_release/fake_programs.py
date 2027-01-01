@@ -1,7 +1,8 @@
 """Stand-ins of the programs a publication calls: git, github, build, check, ready. Copied under each name beside world.json.
 
 Every call is added to calls.jsonl. git is the real one on throwaway repositories; world.json says when a program misbehaves, and
-its "hooks" do something right after the nth call of a command (kill the caller, add a line to a file). No network.
+its "hooks" do something right after the nth call of a command (kill the caller, add a line to a file). The git calls of the
+rehearsal are counted apart: a hook aims at them only with "rehearsal": true. No network.
 """
 import json
 import os
@@ -47,15 +48,35 @@ def git(argv):
         env.update(STRANGER)
 
     def run():
+        if command == "ls-remote" and unanswered(state, public, argv[index + 1:]):
+            print("fatal: the remote end hung up unexpectedly", file=sys.stderr)
+            return 128
         if command == "push" and public and state.get("push") == "moved":
             move(state["public_remote"])
         real = "--dry-run" not in argv
+        dry = None if real or command != "push" else "public" if "--atomic" in argv else "private"   # from the throwaway copies too
+        if dry and dry == state.get("dry_lost"):   # the connection is lost before the guard starts
+            print("fatal: the remote end hung up unexpectedly", file=sys.stderr)
+            return 1
+        if dry and dry == state.get("hang_dry"):
+            time.sleep(30)
+        def leave():   # a process of another session keeps the output open
+            left = subprocess.Popen([sys.executable, "-I", "-B", "-c", "import time; time.sleep(30)"], start_new_session=True)
+            (ROOT / "left.pid").write_text(str(left.pid), encoding="utf-8")
+        if command == state.get("leave_behind"):   # then no answer
+            leave()
+            time.sleep(30)
+        if public and command == state.get("end_behind") and real:   # git ends at once, without an answer
+            leave()
+            return 1
         if public and command == state.get("hang") and real:
             time.sleep(30)
         silent = state.get("hang_private") if command == "push" and not public and real else None
         if silent == "before":   # nothing received, and never an answer
             time.sleep(30)
         code = subprocess.run([REAL_GIT, *argv], env=env).returncode
+        if public and command == state.get("succeed_behind") and real:   # done, git ends at once
+            leave()
         if silent == "after" or (public and command == state.get("hang_after") and real):   # received, answer never sent
             time.sleep(30)
         if command == "push" and public and state.get("push") == "lost answer":
@@ -65,6 +86,20 @@ def git(argv):
     return command, public, run
 
 
+def unanswered(state, public, asked):
+    """World key "unanswered": the guard whose rehearsal loses its own reading of a remote, every other reading answers.
+
+    private: the reading of the one private label (remote and ref, from the private repository).
+    public: the first reading from the public copy that follows that one."""
+    which, label = state.get("unanswered"), not public and len(asked) == 2
+    if which == "private":
+        return label
+    if which != "public" or not (label or (public and state.get("armed"))):
+        return False
+    save({**world(), "armed": label})
+    return not label
+
+
 def move(remote):
     """Somebody else publishes a commit just before the push."""
     def out(*args):
@@ -72,6 +107,16 @@ def move(remote):
                               encoding="utf-8").stdout.strip()
     other = out("commit-tree", out("rev-parse", "main^{tree}"), "-p", out("rev-parse", "main"), "-m", "elsewhere")
     out("update-ref", "refs/heads/main", other)
+
+
+def in_rehearsal(argv):
+    """True for a git call of the rehearsal: a dry push, or any call in one of its throwaway folders."""
+    if "--dry-run" in argv:
+        return True
+    if "-C" not in argv:
+        return False
+    folder = Path(argv[argv.index("-C") + 1]).resolve()
+    return folder.name in ("copy", "repository") and folder.parent != ROOT.parent
 
 
 def github(argv):
@@ -126,6 +171,8 @@ def build(argv):
         if mode == "byte":
             with open(Path(output) / "README.md", "ab") as sink:
                 sink.write(b" ")
+        elif mode == "old version":
+            (Path(output) / "VERSION").write_text("2.0.2\n", encoding="utf-8")
         elif mode == "extra file":
             (Path(output) / "extra.md").write_text("extra\n")
         elif mode == "missing file":
@@ -171,9 +218,9 @@ def ready(argv):
     return "ready", False, lambda: world().get("ready", 0)
 
 
-def after(program, command, rank):
+def after(program, command, rank, rehearsal):
     for hook in world().get("hooks", []):
-        if (hook["program"], hook["command"], hook["nth"]) != (program, command, rank):
+        if (hook["program"], hook["command"], hook["nth"], hook.get("rehearsal", False)) != (program, command, rank, rehearsal):
             continue
         if hook["do"] == "kill":
             os.kill(os.getppid(), signal.SIGKILL)
@@ -191,9 +238,11 @@ def after(program, command, rank):
 if __name__ == "__main__":
     name = Path(sys.argv[0]).name
     label, on_public, action = {"git": git, "github": github, "build": build, "check": check, "ready": ready}[name](sys.argv[1:])
-    rank = 1 + sum(1 for call in calls() if (call["program"], call["command"]) == (name, label))
+    rehearsal = name == "git" and in_rehearsal(sys.argv[1:])   # nth counts the real calls and those of the rehearsal apart
+    rank = 1 + sum(1 for call in calls() if (call["program"], call["command"], call["rehearsal"]) == (name, label, rehearsal))
     with open(ROOT / "calls.jsonl", "a", encoding="utf-8") as journal:
-        journal.write(json.dumps({"program": name, "command": label, "public": on_public, "argv": sys.argv[1:]}) + "\n")
+        journal.write(json.dumps({"program": name, "command": label, "public": on_public, "rehearsal": rehearsal,
+                                  "argv": sys.argv[1:]}) + "\n")
     result = action()
-    after(name, label, rank)
+    after(name, label, rank, rehearsal)
     sys.exit(result)

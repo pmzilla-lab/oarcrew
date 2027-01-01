@@ -20,7 +20,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import push_workshop as push  # noqa: E402
 
-TOOLS = ("push_workshop.py", "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py")
+TOOLS = ("push_workshop.py", "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py", "test_runs.py",
+         "file_times.py")
 
 
 class Refused(Exception):

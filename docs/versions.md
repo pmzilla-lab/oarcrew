@@ -2,6 +2,44 @@
 
 The commit that writes the number in `VERSION` is the version: a project names it by its identifier.
 
+## Version 2.2.0
+
+The delivered ticket triage skill tells bugs from improvements. The test engine records its runs. Some exit codes change even without a new setting: a pass during which a commit is made ends with code 2 instead of 0 (item 14), an unknown `RUN_SUITES_TRIGGER` is refused (item 13), and both publication tools refuse a wrong `VERSION`.
+
+1. **Bugs and improvements.** The skill `ticket-triage` gives one definition of each, the label `type:bug` and the release rule.
+2. **Compose files.** The component watch reads every compose file listed in the optional setting `COMPOSE_FILES` of the project module, and names a listed file that is missing or unreadable (see the [guide](setup.md#the-component-watch)); without the setting, nothing changes.
+3. **Announcement left open.** The morning report shows a publication announcement still open after its scheduled time (row QUEUE-11, `open_announcement.py`, see the [guide](setup.md#the-scheduled-departure)).
+4. **Estimation.** The new skill `estimation` counts the steps of each ticket, proposes the capacity of a release from measured durations and fills it in the order of the queue; new optional setting `documents.step_medians` (see the [guide](setup.md#the-optional-settings)). Render the sheets again.
+5. **Answers on a release.** The release notes end with three yes/no questions, `tools/release_answers.py` keeps the totals (see the [guide](setup.md#the-answers-on-a-release)) and Nestor quotes them. Render the sheets again.
+6. **Names check.** New tool `tools/check_names.py` and model `models/names-check.json` (see the [guide](setup.md#the-names-check)). Nothing calls it yet: compare it with your present check before laying it. It refuses a setting or a list entry that can never match, and counts each names file apart: with several files, run `count` again. It also refuses a non-empty shell default on a declared secret variable (`${VAR:-value}` and its variants).
+7. **Record.** `run_suites.sh` writes one row per suite run and per pass, with the cause of each red, and keeps the full output of the red suites for 30 days (settings `launcher.records`, `launcher.project`, `launcher.red_output_days`; a kept output above `launcher.red_output_kb`, 1024 KiB by default, keeps its start, its end and its errors; see the [guide](setup.md#5-the-record-of-the-runs)). Nothing is recorded without `launcher.records` or `folders.workshop`.
+8. **Summary.** `test_runs.py summary` says where the minutes are lost, by cause and by suite.
+9. **Another launcher** records into the same place with one command, `test_runs.py record` (see the [guide](setup.md#recording-test-runs-from-another-launcher)).
+10. **Time per file and per-suite limit.** When a record is set or the output of the suite is kept, `run_suites.sh` runs a plain `unittest discover` through the delivered `file_times.py` and offers it to wrappers (`TEST_RECORDER`); with a record, a suite line without a result ends with `measured per suite`. A pass also says, under the count of skipped tests, each reason with its count (`run_suites: skipped in <suite>: <count> x <reason>`), for the suites whose output is kept and that run through `file_times.py` or are verbose (`-v`). A suite may carry its own `timeout`, and the summary proposes one. Back: remove the suite `timeout` fields.
+11. **End of a push.** `after_push.py done` gives the launcher the trigger, the branch and the ticket of the pass.
+12. **One pass at a time.** With `launcher.heavy_lock`, a second full pass exits 75 and says who holds the place (see the [guide](setup.md#before-the-suites)). A session may launch the full pass.
+13. **Before the suites.** `launch_checks`, `user_gestures`, `needs` and the field `needs` of a suite; a suite not proven makes the pass incomplete (code 2). `RUN_SUITES_TRIGGER` with an unknown value is now refused.
+14. **During the pass.** The running suite is shown with its usual duration and flagged once over it; a commit made during the run is said, and the pass exits 2 without a red.
+15. **Callers.** After a code 2 or 75, `after_push.py` delivers nothing and `push_workshop.py` pushes nothing, neither calling it red. Back: remove `launch_checks`, `user_gestures`, `overrun_factor`, `needs` and `--refused-by`.
+
+The check of main (see the [guide](setup.md#the-check-of-main)). Copy `test_runs.py` beside `after_push.py`. Back: revert, and remove `after_push.check`.
+
+16. **A push leads to a check of the tip of main.** `after_push.py done` runs the full suites on the commit of `main_ref`, and `after_push.py check` does the same on demand, can wait for the place, and takes every push made since the last check. No suite runs again on a commit already proven green; suites ended by a signal are said interrupted, not red.
+17. **A red names candidates.** Each red suite is shown with the commits since its last green run, read by `test_runs.py reds`; nothing is reverted.
+18. **The project chooses when.** `after_push.check`: `"each"` (as before) or `"grouped"`.
+19. **State.** `after_push.py state` says whether main is green, red or not checked, since when, and the last green commit.
+20. **Linear main.** With `after_push.linear_main` set to `true` (off when absent), `ready` and `push` refuse a branch that main has moved past or that brings a merge commit, and give the `git rebase` command; the branch is never replayed by the tool. Copy `tools/workshop_settings.py` beside `after_push.py`. Back: revert, and remove `after_push.linear_main`.
+21. **Switches.** `workshop_settings.py switch <name>`, or `workshop_settings.switch(root, name)` in Python, says whether a subject on main is turned on: the section `switches` of `workshop.json` holds `"on"` or `"off"`, absent is off, and an error is never on (see the [guide](setup.md#switches)). Copy `tools/workshop_settings.py` into your `tools/`. Back: remove every question to a switch from your code, then revert.
+22. **A page to decide.** `test_dashboard.py` writes one HTML page from the record: reds against the period before, causes, candidate needs, runs again on the same code and slowest tests (see the [guide](setup.md#5-the-record-of-the-runs)). Back: revert, and delete the page.
+23. **Suites at once.** `launcher.parallel` runs several suites at once, a suite with `"serial": true` runs alone after them, and `launcher.launch_check_seconds` gives a named launch check its own time limit. Copy `tools/workshop_settings.py` into your `tools/` if you keep a copy. Back: remove `parallel`, `serial` and `launch_check_seconds`, then revert.
+
+What to know when changing version:
+
+- Your project's ticket tool must accept the label `type:bug`.
+- If your project has a scheduled departure, set `publication.laid_copy` in `workshop.json`.
+- Render and copy the skills and the sheets again (`install_sheets.py`).
+- Both publication tools now refuse a wrong `VERSION`; lay both frozen copies again (see the [guide](setup.md#the-version-a-release-carries)).
+
 ## Version 2.1.0
 
 The version delivers document models and requires Python 3.15; a session publishes a version of the workshop, the morning measure counts the scripts the author launches, the scripts move the tickets, and the process rules are one list.
@@ -90,3 +128,4 @@ What to know when changing version:
 - Run `install_sheets.py <project> --unset`, then copy the rendered sheets, commands, skills and common block again.
 
 Tested with Python 3.14 and 3.15.
+

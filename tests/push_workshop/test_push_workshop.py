@@ -4,13 +4,16 @@
 
 No real key, no Keychain, no network and no real `git push`: see fake_programs.py.
 """
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import pty
 import pwd
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -59,7 +62,6 @@ class PushCase(unittest.TestCase):
             program.chmod(0o755)
         self.git(self.repo, "init", "--quiet", "-b", "main")
         self.base = self.commit({"tests/unit/run.sh": "echo checked\n", "VERSION": "0.1.0\n", "docs/setup.md": guide(),
-                                 "docs/versions.md": versions(),
                                  "tools/install_version.py": (TOOLS / "install_version.py").read_text(encoding="utf-8")})
         self.git(self.tmp, "init", "--quiet", "--bare", "-b", "main", str(self.remote))
         self.git(self.remote, "fetch", "--quiet", str(self.repo), self.base)
@@ -86,6 +88,12 @@ class PushCase(unittest.TestCase):
         return done.stdout.strip()
 
     def commit(self, files, message="change"):
+        written = files.get("VERSION")
+        if isinstance(written, str) and push_workshop.VERSION.fullmatch(written.strip()) and "docs/versions.md" not in files:
+            # The notes follow the VERSION of the commit: its entry is the newest one.
+            number = written.strip()
+            others = [n for n in ("0.6.0", "0.5.0", "0.4.0", "0.3.0", "0.2.0", "0.1.0") if n != number]
+            files = {**files, "docs/versions.md": versions(number, *others)}
         for name, content in files.items():
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +116,7 @@ class PushCase(unittest.TestCase):
                 "scan_command": [str(self.fakes / "scan")], "scan_environment": {}, "programs": programs, **changes}
 
     def lay(self, command="sh tests/unit/run.sh", active=True, controls=None, laid=0, **changes):
+        launcher_extra = changes.pop("launcher_extra", {})
         if self.installed.exists():
             journal = (self.installed / "journal.tsv").read_bytes()
             shutil.rmtree(self.installed)
@@ -118,7 +127,8 @@ class PushCase(unittest.TestCase):
         inputs = self.tmp / "inputs"
         inputs.mkdir(exist_ok=True)
         (inputs / "settings.json").write_text(json.dumps(self.settings(**changes)), encoding="utf-8")
-        suites = {"launcher": {"timeout": 30, "suites": [{"name": "unit", "folder": "tests/unit", "command": command}]}}
+        suite = {"name": "unit", "folder": "tests/unit", "command": command}
+        suites = {"launcher": {"timeout": 30, "suites": [suite], **launcher_extra}}
         (inputs / "workshop.json").write_text(json.dumps(suites), encoding="utf-8")
         (inputs / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         (inputs / "known_hosts").write_text("fake host key\n", encoding="utf-8")
@@ -222,6 +232,62 @@ class OtherPython(PushCase):
                                       or c.get("command") in ("ls-remote", "push", "fetch")], [], said)
 
 
+class NewestEntry(PushCase):
+    """VERSION is the number of the newest entry of the notes; an entry is read with or without a date."""
+
+    def candidate(self, version, notes):
+        tip = self.commit({"VERSION": f"{version}\n", "docs/versions.md": notes})
+        self.review(tip, self.base)
+        return tip
+
+    def releases(self):
+        return json.loads((self.fakes / "world.json").read_text(encoding="utf-8")).get("releases", {})
+
+    def test_a_version_that_is_not_the_newest_entry_is_refused_and_nothing_leaves(self):
+        cases = (("2.0.2", ("2.1.0", "2.0.2"), "2.1.0"),     # left at the previous number
+                 ("2.2.0", ("2.1.0", "2.0.2"), "2.1.0"),     # ahead of the notes
+                 ("2.1.1", ("2.1.10", "2.1.1"), "2.1.10"))   # not a prefix comparison
+        for version, entries, newest in cases:
+            for mode in ((), ("--check",)):
+                with self.subTest(version=version, mode=mode):
+                    self.fresh_world()
+                    tip = self.candidate(version, versions(*entries))
+                    done = self.run_push(*mode, tip)
+                    self.refused(done, f"VERSION says {version}, the newest entry of docs/versions.md says {newest}")
+                    self.assertEqual((self.remote_main(), self.remote_tags(), self.releases()), (self.base, {}, {}))
+                    self.assertEqual(self.calls("security") + self.calls("ssh-add"), [])   # before the key
+
+    def test_a_version_equal_to_the_newest_entry_passes_the_check(self):
+        tip = self.candidate("2.1.0", versions("2.1.0", "2.0.2"))
+        self.expect(self.run_push("--check", tip), 0, "CHECK OK")
+
+    def test_an_entry_with_or_without_a_date_is_accepted_and_the_page_holds_it_alone(self):
+        for heading in ("## Version 2.1.0", "## Version 2.1.0 (invented)"):
+            with self.subTest(heading=heading):
+                self.fresh_world()
+                entry = f"{heading}\n\n- the new note\n"
+                tip = self.candidate("2.1.0", f"# Versions\n\n{entry}\n## Version 2.0.2\n\n- the former note\n")
+                self.expect(self.run_push(tip), 0, "pushed (code 0)")
+                self.assertEqual(self.releases()["v2.1.0"]["notes"], entry)
+
+    def fresh_world(self):
+        self.doCleanups()
+        self.setUp()
+
+    def test_an_unreadable_first_entry_is_refused_and_no_older_entry_is_taken(self):
+        notes = "# Versions\n\n## Version 2.2.0: title\n\n- the new note\n\n## Version 2.1.0\n\n- the former note\n"
+        for mode in ((), ("--check",)):
+            with self.subTest(mode=mode):
+                self.fresh_world()
+                tip = self.candidate("2.1.0", notes)
+                self.refused(self.run_push(*mode, tip), "docs/versions.md")
+                self.assertEqual((self.remote_main(), self.remote_tags(), self.releases()), (self.base, {}, {}))
+
+    def test_notes_without_an_entry_are_refused(self):
+        tip = self.candidate("2.1.0", "# Versions\n\nNothing yet.\n")
+        self.refused(self.run_push(tip), "docs/versions.md has no entry for the version 2.1.0")
+
+
 class Done(PushCase):
     def test_one_push_without_force_after_every_check(self):
         done = self.run_push(self.tip)
@@ -233,6 +299,14 @@ class Done(PushCase):
         self.assertEqual(argv[argv.index("push"):], ["push", "--no-follow-tags", REMOTE, f"{self.tip}:refs/heads/main"])
         self.assertIn(f"core.hooksPath={self.installed / 'hooks'}", argv)
         self.assertEqual(self.journal()[-1].split("\t")[1:], [self.tip, "0", "pushed"])
+
+    def test_the_suites_of_a_push_are_recorded_as_one_push_pass_of_the_project(self):
+        records = self.tmp / "records"
+        self.lay(launcher_extra={"records": str(records), "project": "demo"})
+        self.expect(self.run_push(self.tip), 0, "pushed (code 0)")
+        with contextlib.closing(sqlite3.connect(records / "runs.sqlite3")) as connection:
+            passes = connection.execute('SELECT project, "trigger" FROM "pass"').fetchall()
+        self.assertEqual(passes, [("demo", "push")])
 
     def test_check_only_pushes_nothing(self):
         self.expect(self.run_push("--check", self.tip), 0, "CHECK OK: nothing was pushed")
@@ -338,6 +412,30 @@ class Refusals(PushCase):
             with self.subTest(command=command):
                 self.lay(command=command, suites_time_limit=3)
                 self.refused(self.run_push(self.tip), "suite")
+        self.assertEqual(self.calls("security"), [])
+
+    def refusal_line(self, done):
+        self.refused(done)
+        return [line for line in done.all.splitlines() if line.startswith("push_workshop: ")][-1]
+
+    def test_an_incomplete_run_is_not_said_red(self):
+        proven = {"name": "unit", "folder": "tests/unit", "command": "sh tests/unit/run.sh"}
+        absent = {"name": "stored", "folder": "tests/unit", "command": "echo ok", "needs": ["database"]}
+        self.lay(launcher_extra={"suites": [proven, absent], "needs": {"database": "false"}})
+        line = self.refusal_line(self.run_push(self.tip))
+        self.assertIn("suites incomplete", line)
+        self.assertNotIn("red", line.split())
+        self.assertEqual(self.calls("security"), [])
+
+    def test_a_run_that_waits_for_the_place_is_not_said_red(self):
+        place = self.tmp / "place"
+        place.mkdir()
+        self.lay(launcher_extra={"heavy_lock": str(place)})
+        with open(place / "place.1", "a", encoding="utf-8") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            line = self.refusal_line(self.run_push(self.tip))
+        self.assertIn("no suite was started", line)
+        self.assertNotIn("red", line.split())
         self.assertEqual(self.calls("security"), [])
 
     def test_process_left_by_a_suite_is_stopped_before_the_key(self):
@@ -826,6 +924,14 @@ class OwnerStep(PushCase):
         self.refused(self.run_push(self.tip), "--check trial")
         self.expect(self.run_push("--check", self.tip), 0)
         self.expect(self.run_push(self.tip), 0, "pushed (code 0)")
+
+    def test_the_laid_command_holds_what_records_a_run(self):
+        recorded = push_workshop.check_fingerprints(self.installed)
+        for name in ("test_runs.py", "file_times.py"):
+            with self.subTest(name):
+                self.assertTrue((self.installed / name).is_file(), f"{name} is not laid: a publication records nothing")
+                self.assertEqual((self.installed / name).read_bytes(), (TOOLS / name).read_bytes())
+                self.assertIn(name, recorded, "no fingerprint")
 
     def test_existing_folder_is_never_laid_again(self):
         done = self.installer("lay", self.installed, "--settings", "x", "--suites", "x", "--hook", "x", "--known-hosts", "x")

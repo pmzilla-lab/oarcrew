@@ -1,5 +1,5 @@
 """
-Per test file durations (R-879): the engine runs a discovery suite through the project's tools/file_times.py and appends what it wrote
+Per test file durations: the engine runs a discovery suite through the project's tools/file_times.py and appends what it wrote
 to the run's per-file duration file. The recorder here is a fake written by the test, with fixed lines.
 
     python3 -m unittest discover -s tests/suite_engine -v

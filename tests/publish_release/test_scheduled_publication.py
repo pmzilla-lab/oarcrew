@@ -1,4 +1,4 @@
-"""The scheduled departure (R-1183): announce, stop, depart. One test per scenario of the spec, named after it.
+"""The scheduled departure: announce, stop, depart. One test per scenario of the spec, named after it.
 
     python3 -I -B -m unittest discover -s tests/publish_release -q
 
@@ -774,7 +774,7 @@ class OneSending(Departing):
         self.leaves()
 
 class DuringTheDeparture(Departing):
-    """Review of R-1183, F1, F2 and F5: what leaves is still what was announced, at the moment it leaves."""
+    """Review of the scheduled departure, F1, F2 and F5: what leaves is still what was announced, at the moment it leaves."""
 
     def while_building(self, *argv):
         self.world(hooks=[{"program": "build", "command": "build", "nth": 1, "do": "run", "argv": [str(a) for a in argv]}])

@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): the scenarios added after the code review.
+"""Ticket life: the scenarios added after the code review.
 
 One test per scenario of the spec; the name of the test is the name of the scenario. The scenarios of the end of a push are in
 tests/after_push/test_ticket_life_push.py.

@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): a free text passes the check of names and secrets of the project before it reaches a ticket.
+"""Ticket life: a free text passes the check of names and secrets of the project before it reaches a ticket.
 
 One test per scenario of the spec; the name of the test is the name of the scenario. The names and secrets are invented.
 

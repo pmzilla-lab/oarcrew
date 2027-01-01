@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): work undone or set aside, and the explicit commands that drop or close.
+"""Ticket life: work undone or set aside, and the explicit commands that drop or close.
 
 One test per scenario of the spec; the name of the test is the name of the scenario.
 

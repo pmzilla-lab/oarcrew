@@ -59,6 +59,7 @@ OPTIONAL = {
     },
     "documents": {
         "audit_checks": "handbook/zz_audit_checks.md",
+        "step_medians": "handbook/zz_step_medians.md",
         "demo_journey": ["checks/zz_journey.spec.ts"],
         "readme_sections": ["the zz rentals", "the zz repairs"],
     },

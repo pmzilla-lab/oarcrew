@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): the tracker of the project, the opening of a worktree, the validation, the review and the release.
+"""Ticket life: the tracker of the project, the opening of a worktree, the validation, the review and the release.
 
 One test per scenario of the spec; the name of the test is the name of the scenario.
 

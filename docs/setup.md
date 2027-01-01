@@ -149,7 +149,7 @@ The full text is in the [process rules](process/rules.md).
 
 | Where | What it sets | Reference |
 |---|---|---|
-| `workshop.json`: `process`, `documents`, `folders`, `project`, `sandbox` | What the sheets need to be rendered; required, except `documents.audit_checks`, `documents.demo_journey` and `documents.readme_sections` | [The sheet settings](#the-sheet-settings) |
+| `workshop.json`: `process`, `documents`, `folders`, `project`, `sandbox` | What the sheets need to be rendered; required, except `documents.audit_checks`, `documents.step_medians`, `documents.demo_journey` and `documents.readme_sections` | [The sheet settings](#the-sheet-settings) |
 | `workshop.json`: `tools`, `limits` | Your own tools, reserved commands, closed paths, protective suites, masking threshold; optional | [The optional settings](#the-optional-settings) |
 | `workshop.json`: `launcher` | Your test suites | [Run your project's tests](#run-your-projects-tests) |
 | `workshop.json`: `after_push`, `ticket_life` | Main branch, ticket commands, check of names and secrets | [The life of a ticket](#the-life-of-a-ticket) |
@@ -245,9 +245,9 @@ Create `workshop.json` at the root of the project. This example has a Python sui
 - `name`: unaccented letters, digits, `_`, `-` (not first); unique.
 - `folder`: the folder of the tests, relative to the root, without `..`.
 - `command`: a single line, run by `/bin/sh -c` from the root of the project (not from `folder`), without a keyboard.
-- `timeout`: maximum duration of each suite, in seconds; mandatory.
+- `timeout`: maximum duration of each suite, in seconds; mandatory. A suite may carry its own `timeout`, a whole number of seconds, which replaces this one for it. After 10 green runs, `test_runs.py summary` proposes a limit per suite (twice the longest, 60 s at least); nothing is applied.
 
-These three fields, and only these: any other field is refused.
+A suite takes `name`, `folder`, `command` and the optional `timeout` and `needs` (see [below](#before-the-suites)), and nothing else: any other field is refused.
 
 ### 2. Copy the script that counts
 
@@ -371,11 +371,11 @@ From the root of your project, where `<version>` is the folder of the installed 
 
     /bin/bash <version>/tools/run_suites.sh
 
-Without a name, all the suites start, in series, in the declared order. To run only some: `/bin/bash <version>/tools/run_suites.sh unit`. There is no option.
+Without a name, all the suites start, in series, in the declared order (several at once: `launcher.parallel`, [below](#suites-at-once)). To run only some: `/bin/bash <version>/tools/run_suites.sh unit`. There is no option.
 
 ### 4. Read the result
 
-In a project that has `workshop.version`, the first line says the version of the launcher ([The version that ran](#the-version-that-ran)). Then one line per suite, with its output (the last 30 lines only if it is red), then a summary line. The cut output is kept nowhere: to see everything, run the command of the suite again by hand.
+In a project that has `workshop.version`, the first line says the version of the launcher ([The version that ran](#the-version-that-ran)). Then one line per suite, with its output (the last 30 lines only if it is red), then a summary line. The full output of a red suite is kept when a record is set ([below](#5-the-record-of-the-runs)); without one, the cut output is kept nowhere: to see everything, run the command of the suite again by hand.
 
     run_suites: 2 asked of 2 declared, 2 shown, 0 red: VERT
 
@@ -383,13 +383,223 @@ In a project that has `workshop.version`, the first line says the version of the
 |---|---|
 | 0 | all the suites asked for are shown and green |
 | 1 | all shown, at least one red |
-| 2 | nothing run, or incomplete result: setting absent or refused, unknown or repeated name, engine not found, suite not shown |
+| 2 | nothing run, or incomplete result: setting absent or refused, unknown or repeated name, engine not found, suite not shown, launch check that refuses, lock folder that cannot be used, suite not proven, commit changed during the run or not readable |
+| 75 | another full pass holds the place: nothing was started |
 
 The line of a suite says "(shell)" and "1 tests" whatever the language: the launcher counts the command, not its tests. The real number is in the output of the suite. The line "1 green, 0 red" (or "0 green, 1 red", "0 green, 0 red") at the end of that output is added by the launcher: it counts the command, not your tests.
 
-A suite is red if its folder is missing or contains no file, if the command cannot be found or fails, if it exceeds `timeout`, or if it exits with 0 without printing anything.
+A suite is red if its folder is missing or contains no file, if the command cannot be found or fails, if it exceeds its time limit, or if it exits with 0 without printing anything.
 
-The launcher removes no environment variable: if your tests touch a database, check before running that it is a test database.
+The launcher removes no environment variable of yours: if your tests touch a database, check before running that it is a test database. It reads then removes `RUN_SUITES_TRIGGER`, `RUN_SUITES_BRANCH` and `RUN_SUITES_TICKET`, which a caller gives for the record.
+
+### Before the suites
+
+These settings of `launcher` are all optional. A command is one line, run from the root of the project, and has 10 s (a launch check: see `launch_check_seconds`). A wrong value exits 2 before anything starts.
+
+| Setting | Value | When absent |
+|---|---|---|
+| `needs` | `{"<name>": "<command>"}`: code 0 means present. A suite names what it needs in its field `needs`, a list of these names | no need can be named |
+| `launch_checks` | same form: code 0 means the run may start, for example a review mark | nothing is checked at launch |
+| `launch_check_seconds` | `{"<name of a launch check>": <whole seconds, 1 or more>}`: the time limit of that check | 10 s for each |
+| `user_gestures` | same form: code 0 means no gesture of the user will be needed after this pass | nothing is announced |
+| `heavy_lock` | folder, full path or `~/`, the same for every project of the machine: one full pass at a time (`rhythm.heavy_computations` places, 1 by default). `~/` follows the `HOME` of the run: where a push runs the suites with a throwaway `HOME` (`push_workshop.py`), write the full path | no lock |
+| `overrun_factor` | number above 1: how many times its usual duration a suite may last before it is flagged | 1.5 |
+
+Launch checks and gestures apply to a full pass and to every run made for a push, even of some suites: **the command of your project before a push gives `RUN_SUITES_TRIGGER=push`** (the values are `session`, `push`, `night`, `author`; another one is refused). A check that does not exit 0 starts no suite; keep the same check in the suite that makes it today. A gesture only announces. A need that is absent sets aside the suites that name it and the others run: without a red, the pass then ends `INCOMPLET`, never green. One start says every refusal, absent need and gesture in one block.
+
+`push_workshop.py` also runs the suites from a temporary copy: for its record, write `launcher.records` as a full path (with `~/` or `folders.workshop` alone under `~/`, the record goes to the throwaway `HOME` and is deleted) and set `launcher.project` (without it, the record is filed under `suites`).
+
+A full pass takes its place after these checks; a launch of named suites takes none. The system frees the place when the launcher stops, even when killed. Each suite says when it starts, with its usual duration (median of its last 10 green runs in the record), and once when it passes it; nothing stops it for that. Limit: that median mixes the serial and the parallel runs. A commit made in the tree during the pass is said, and the pass never ends green; nor does it when, in a Git project, the commit cannot be read at the start or at the end (no `git` program, `.git` gone or a failed reader included); only a copy without Git is not checked. The tests skipped are counted on a line before the summary.
+
+A session may launch the full pass. No suite of a pass may be a reserved command, the kinds being: real database, pinned copy, real data, real ticket tracker, migrations, paid evaluation, project push, write key, machine settings.
+
+### Suites at once
+
+`launcher.parallel` is the number of suites that run at once, a whole number, 1 or more (1 when absent). Above 1, a suite that must not overlap another sets `"serial": true` (`false` when absent): it runs alone, after the others, in the declared order. At 1, every suite already runs alone and in the declared order, so `serial` changes nothing. Lines are still shown in the declared order.
+
+### 5. The record of the runs
+
+Under the count of skipped tests, a pass says each reason with its count, `run_suites: skipped in <suite>: <count> x <reason>`, for the suites whose output is kept and that run through the recorder below or are verbose (`-v`).
+
+When a record is set, the launcher also measures each test file of the unittest suites, with `tools/file_times.py`; without a record, the recorder serves the reasons only. A plain command (an optional `uv run` and its options, python, its options, `-m unittest discover`, arguments; only letters, digits, spaces and `_ . / = - : ,`) is run through it: same tests, output and exit code. Any other command runs as declared; a wrapper that starts unittest itself can use the recorder with one line:
+
+    if [ -r "${TEST_RECORDER:-}" ]; then set -- "$TEST_RECORDER"; else set -- -m unittest; fi
+    python3 "$@" discover -s tests/unit
+
+A container needs the recorder and the folder of `TEST_RECORDER_OUT` mounted, and both variables passed. When no result of the recorder comes back, the line of the suite ends with `measured per suite`.
+
+The launcher writes one row for each suite run and one for each pass in a local database, outside any Git tree, through `tools/test_runs.py`: result, duration, cause of a red, failed tests (identifier and type of the exception, never a message). The full outputs of the red suites are kept beside it, readable by you alone. Recording never changes a run: rows that could not be written are counted on a line before the summary, `run_suites: 3 rows not recorded`.
+
+| Setting of `launcher` | Value | When absent |
+|---|---|---|
+| `records` | folder, full path or `~/`; `"none"` records nothing | `test-runs` in `folders.workshop`; without that either, nothing is recorded |
+| `project` | name of the project in the record, without a space | name of the main folder of the repository |
+| `red_output_days` | days a red output is kept, 1 or more | 30 |
+| `red_output_kb` | size in KiB (1,024 bytes) above which a kept output is cut, 16 or more: its start, its end and its errors stay, and a line gives the number of bytes at each place cut | 1024 |
+| `red_outputs_total_kb` | size in KiB the kept outputs may take together, 1 or more: the oldest are removed first, the newest never | no limit on the size |
+
+A suite of `launcher.suites` may set `"keep_output": false` (`true` when absent) when its output may hold sensitive values: nothing of it is shown or kept, and the record holds its result, its times and its counts only. The output still goes to a file of the temporary folder of the run, readable by you alone and removed when the launcher stops; a launcher killed with `kill -9` leaves it there.
+
+To see where the minutes are lost:
+
+    python3.15 -I -B <version>/tools/test_runs.py summary --records <folder> [--project <name>] [--since YYYY-MM-DD]
+
+To decide what to repair, split or stop running, write a page from the record:
+
+    python3.15 -I -B <version>/tools/test_dashboard.py --records <folder> --project <name> [--days 14] [--main main]
+
+You may run it by hand at any time: it writes `dashboard-<project>.html` in the folder of the record, readable by you alone, and replaces the former page. It holds no script and loads nothing. **Never copy it into a ticket or Git.** It exits 0 when the page is written or no run is recorded, 1 when the record cannot be read or the page cannot be written (the former page stays), 2 on a wrong argument.
+
+The page compares the last days (`--days`) with as many days before, once each period holds 10 finished runs and the record covers both. Its words:
+
+- **Lost minutes:** the sum of the durations of the red suite runs. A run left open by a dead launcher is a red of unknown duration.
+- **Need:** the ticket of a run, or else its branch. It is a **candidate** when its run was red, never a proven cause.
+- **New:** the last run of the suite on the main branch (`--main`), without uncommitted changes, was green or did not have the same failed test. **Already on main:** it did. **Not the code:** passed on a second attempt, machine or interrupted. **Unknown:** nothing to compare with.
+- **Run again:** a suite that had already run on the same commit with the same changes.
+
+**Limit:** the check of main that `after_push.py done` starts (`after_push.check` absent or `"each"`) is recorded under the pushed branch and its ticket, not under the main branch. The page does not take it as a run of main: its reds are not counted on main, and a red can show as **Unknown** where it is **New**. Runs of `after_push.py check` are recorded under the main branch.
+
+A project whose own launcher runs its suites writes into the same record: see [Recording test runs from another launcher](#recording-test-runs-from-another-launcher).
+
+## Recording test runs from another launcher
+
+Format 1. For a project whose own launcher runs its suites and wants them in the same record as the engine of Oarcrew. This page is enough: nothing else needs to be read.
+
+**The rule.** Only add the call. Do not change which suites run, their order, their result or the exit code of your launcher. A failed write never fails a run.
+
+### The smallest change: one call after each suite
+
+    status=0
+    out=$(mktemp)
+    <your suite command, unchanged> > "$out" 2>&1 || status=$?
+    cat "$out"
+    python3.15 -I -B <version>/tools/test_runs.py record \
+      --records <folder> --root <tree> --project <name> --launcher <name> \
+      --pass <id> --suite <suite> --result red --code "$status" \
+      --started 1798526428 --seconds 73.4 --limit 600 --output "$out" \
+      >/dev/null 2>&1 || true
+
+The examples are written for `sh` and `bash`. The first lines, up to `cat`, are only for a launcher that does not already keep the output of a suite in a file; if yours does, give that file and change nothing. Save the suite's exit code before the call and go on using it. Never capture through a pipe: the code would be the pipe's. With a file, the output appears at the end of the suite, not as it goes.
+
+| To replace | By |
+|---|---|
+| `python3.15` | nothing: the installed tools require this version. If the launcher's `PATH` does not have it, write its full path |
+| `<version>` | the installed version: `<versions folder>/<commit>`, where the commit is the line of `workshop.version` at the root of your project and the versions folder is the one given to `install_version.py --into`. It must hold `tools/test_runs.py`: an earlier version does not |
+| `<folder>` | the folder the engine writes, as a full path: `launcher.records` of your `workshop.json`; when it is absent, `test-runs` inside `folders.workshop`. If the value is `"none"`, or neither `launcher.records` nor `folders.workshop` is set, do not call |
+| `--project <name>` | `launcher.project` of your `workshop.json`; when it is absent, the name of the main folder of the repository, not of a worktree |
+| `--result red` | the result your launcher itself gives the suite: `green`, `red` or `timeout` (other values below) |
+| `--started`, `--seconds`, `--limit` | the start, the duration and the time limit your launcher knows; leave out those it does not, except `--seconds` |
+| `--launcher <name>` | a name you choose for your launcher, always the same |
+| `<suite>` | the name your settings give to the suite, always the same |
+| `<id>` | one identifier per launch, for example the start time and the process number: `20261231-140502-4711` |
+
+**Before you hide the output of the call, run it once by hand without `>/dev/null 2>&1 || true`** and read `recorded: <number>`. Hidden, a wrong path or interpreter records nothing and says nothing.
+
+The command exits 0 whatever happens to the record. It prints one line: `recorded: <number>` or `not recorded: <reason>`. It waits 5 s at most for a busy file, 5 s at most for each Git call, and stops by itself after 20 s in all. It writes only in the folder given by `--records`. `|| true` covers the one case the tool cannot: the tool or the interpreter is missing.
+
+**Give `--output`.** It is how the cause is found: the tool reads the unittest text in it, even when unittest ran behind a script or in a container, as long as that script lets the text through.
+
+### Better: open the pass and close it
+
+Two more calls make a pass visible to the others while it runs, and give its result. They are the same command without `--suite`; `...` stands for `python3.15 -I -B <version>/tools/test_runs.py record --records <folder> --root <tree> --project <name> --launcher <name> --pass <id>`:
+
+    ... --open --pid $$ --trigger night >/dev/null 2>&1 || true
+    ... --result green --seconds 2710 >/dev/null 2>&1 || true
+
+To see a suite cut by a brutal stop, open it too. Here the printed line is needed: keep it, do not send it to `/dev/null`.
+
+    line=$(... --suite <suite> --open --pid $$ 2>/dev/null) || true
+    case $line in "recorded: "*) run="--run ${line#recorded: }" ;; *) run="" ;; esac
+    ... --suite <suite> $run --result red --code "$status" --seconds 73.4 --output "$out" >/dev/null 2>&1 || true
+
+If the opening was not recorded, `$run` is empty and the last call writes the whole row.
+
+### The row of the pass
+
+The first recorded call that carries a new `--pass` creates it, whatever that call is. Give `--root`, `--project` and `--launcher` on every call: the first recorded one is kept, the repeats are ignored, so a lost call loses nothing else. A pass that you never close has result "unknown". It reads "interrupted" only if it was opened with `--pid`, never closed, and that process is gone.
+
+### Arguments
+
+| Argument | Value | Needed |
+|---|---|---|
+| `--records` | full path of the folder of the record, outside any Git tree | always |
+| `--pass` | your identifier of the launch, the same for all its suites, never used again; letters, digits, `_`, `-`, `.` | always |
+| `--root` | full path of the tree tested: commit, branch and changes are read there | always |
+| `--project`, `--launcher` | names, without a space | always |
+| `--kind` | `full` or `named` (some suites only) | no |
+| `--suite` | name of the suite; without it, the call is about the pass | for a suite |
+| `--open` | the run starts now; no result | no |
+| `--pid` | process of your launcher | with `--open` |
+| `--run` | number given at the opening | to close an opened suite |
+| `--result` | suite: `green`, `red`, `timeout`, `interrupted`, `not-proven`; pass: `green`, `red`, `incomplete`, `refused`, `interrupted` | unless `--open` |
+| `--code` | exit code of the suite | no |
+| `--started` | start, whole seconds since 1970; without it, now minus `--seconds` | no |
+| `--seconds` | duration, with a point | with a result |
+| `--limit`, `--parallel` | time limit in seconds; number of suites at once | no |
+| `--silent` | seconds without output before a timeout | no |
+| `--file-times` | full path of the file the recorder of test files wrote (`TEST_RECORDER_OUT`). Gives the time of each test file, the interpreter and, at a timeout, the test in progress | no |
+| `--output` | file that holds the full output of the suite. Read for the cause, the failed tests and the counts; copied only when the suite is red | no, but without it most causes are `unknown` |
+| `--trigger` | `session`, `push`, `night`, `author` | no |
+| `--ticket`, `--branch` | ticket; branch when the tree is on none | no |
+| `--waited` | on a call about the pass, seconds it waited for its place before starting; 0 when it did not wait. Only for a launcher that has a lock | no |
+| `--not-recorded` | on the closing of a pass, rows you know were lost | no |
+| `--refused-by` | with `--result refused` on a call about the pass, name of a launch check that refused, for example the missing review mark; letters, digits, `_`, `-`, `.`; repeat it for each. Only in a version that has the launch checks: an earlier one records nothing and says so | no |
+| `--red-output-days` | days a red output is kept, 1 or more; 30 without it. Give `launcher.red_output_days` of your settings when it is set | no |
+| `--red-output-kb` | size L in KiB above which the copy of a red output is cut, 16 or more; 1024 without it. The copy keeps the first quarter and the last three quarters of L, and the errors between them (failing-test blocks of unittest, Python tracebacks) up to L more, each shortened when they are larger; a line `[test_runs: N bytes cut]` marks each gap. The file of `--output` is not changed, and the cause, the failed tests and the counts are read in the whole of it. Give `launcher.red_output_kb` of your settings when it is set | no |
+| `--red-outputs-total-kb` | size in KiB the kept outputs may take together, 1 or more; no limit without it. The oldest are removed first, the newest never. Give `launcher.red_outputs_total_kb` of your settings when it is set | no |
+| `--counts-only` | the file of `--output` is read for the cause and the counts only: no copy is kept, no failed test nor test in progress is recorded | no |
+
+What is not given reads "unknown". An unknown argument or a wrong value records nothing and says which one.
+
+### Fields
+
+An empty field reads "unknown". Times are in UTC, durations in seconds.
+
+**`pass`**: `id`, `project`, `launcher`, `kind`, `trigger`, `ticket`, `branch`, `commit_id`, `changes` (`none`, or a fingerprint of what differs from the commit), `sandbox` (`yes` or unknown), `pid`, `pid_started`, `started`, `seconds`, `result`, `not_recorded`, `waited_seconds` (wait for a place, not counted in `seconds`).
+
+**`suite_run`**: `id`, `pass_id`, `suite`, `attempt`, `pid`, `pid_started`, `started`, `seconds`, `result` (`green`, `red`, `not-proven`), `cause`, `cause_before`, `code`, `time_limit`, `parallel`, `tests`, `skipped`, `silent_seconds`, `test_in_progress`, `test_seconds`, `interpreter`, `measured` (`suite`, `file`), `other_passes`, `load_start`, `load_end`, `cores`, `output_file`.
+
+**`failing_test`**: `suite_run_id`, `test` (identifier, without the parameters of a subtest), `exception` (its type). Never the message.
+
+**`refused_check`**: `pass_id`, `name`: one row per launch check that refused the pass. A pass `refused` without such a row was refused for another reason, such as a place already taken.
+
+**`file_time`**: `suite_run_id`, `file`, `tests`, `seconds`, `result` (`ok`, `fail`).
+
+`timeout` and `interrupted` are stored as `red` with that cause; the argument `not-proven` is stored under the same spelling. Causes: `assertion`, `error`, `timeout`, `interrupted`, `prerequisite`, `second_attempt`, `machine`, `unknown`. The tool works the cause out; a launcher never gives it. Limit: `machine` does not tell a serial run from a parallel one, and runs of both kinds are compared as they are.
+
+`attempt` is 1 plus the earlier runs of the same suite, project, commit and changes. When a later attempt is green, the earlier reds become `second_attempt` and `cause_before` keeps what was there.
+
+A failed test is read only in unittest's own form: a line of `=`, then `FAIL:` or `ERROR:` with a name and an identifier in brackets, in an output that also holds a `Ran N tests` line. A log line that starts with `ERROR:` is not one.
+
+### What is known for each kind of suite
+
+| Suite | From the output | Stays unknown |
+|---|---|---|
+| unittest, plain or behind a script that shows its output | cause, failed tests, number of tests and of skipped tests; with `-v`, the test in progress at a timeout | time per file |
+| any command that prints `N passed, M failed, K skipped` | numbers of tests | cause, failed tests |
+| any other command | nothing | cause, tests |
+| script that fails before its first test | nothing: `tests` is unknown | cause |
+
+Result, duration, exit code and timeout are known for all. Time per file is known when the tests run through the recorder, `<version>/tools/file_times.py`: set `TEST_RECORDER` to its full path and `TEST_RECORDER_OUT` to a new file for the suite, start unittest as `python3 "$TEST_RECORDER" discover ...`, then give `--file-times "$TEST_RECORDER_OUT"`. A line `stopped<TAB><seconds since 1970>` that your launcher appends at a timeout also gives the time spent in the test in progress.
+
+### What is promised
+
+- Within format 1, no argument, field or value above is renamed, removed or given another meaning. Fields and arguments may be added.
+- The number of the format is in the file. A tool older than the file writes nothing and says `not recorded: later format`.
+- Several launchers may write at the same time.
+- Read with `test_runs.py summary --records <folder> [--project <name>] [--since YYYY-MM-DD]`, or read-only with any SQLite reader. Never write to the file yourself.
+
+### Confidentiality
+
+The record and the outputs stay on the machine, readable by the user alone, and are never copied into a report, a ticket or Git. A kept output is not filtered: if a suite can print a secret or real data, give `--counts-only` with its `--output` (no copy, no failed test, no test in progress), or do not give `--output` at all.
+
+**Deletion.** The first recorded call of each new `--pass` deletes, in the whole folder, the kept outputs older than its `--red-output-days`. You have nothing to schedule. The rows stay. When two launchers give different ages, the shorter one wins. If nobody records any more, nothing is deleted: remove the folder `outputs/` by hand. `--red-outputs-total-kb` limits the size instead: it counts the kept outputs of the whole folder, so with a record shared by two projects, the limit of one deletes the copies of the other, its newest included. Only the copies the tool wrote are counted and deleted by size.
+
+### To check once in place
+
+1. A green, a red and a timeout each give one row with the right result; a red unittest behind a script gives its failed test.
+2. With `--records` on a folder that cannot be written, and with the tool absent, the pass gives the same output and the same exit code as before.
+3. The list of suites, their order, the exit code of each suite and that of the launcher are those of before.
 
 ## Saying where your project's folders are
 
@@ -495,7 +705,9 @@ Copy `composants.py` and its lock into `tools/`, and write `tools/components_pro
 | `PRIVATE_TOOLS` | set of texts |
 | `data_folder(env)` | function that returns the path of the data folder |
 
-A place that names an absent file is ignored or reported. Without the `GUIDE` file, the procedures are not checked: `inventory` says so, and `inventory --verify` fails. Module absent or wrong: code 2.
+One name is optional: `COMPOSE_FILES`, a tuple of one or more paths relative to the root, without `..` and without duplicate, for example `("compose.yml", "deploy/compose.test.yml")`. These are the compose files read; without it, `docker-compose.yml` alone. With it, the noted version and digest of a file count for its own images only, `--verify` reports one image with different tags in two files, `--verify` and `check` name an image that its `pinned_in` file does not declare, a file listed twice is read once, and a listed file that is missing or unreadable is named: `inventory` exits with code 1, `check` with code 2 without any request.
+
+A place that names an absent file is ignored or reported, except a path listed in `COMPOSE_FILES` (above). Without the `GUIDE` file, the procedures are not checked: `inventory` says so, and `inventory --verify` fails. Module absent or wrong: code 2.
 
 You also need `uv` and Python 3.11 at least (declared by the tool); at the first launch, `uv` downloads PyYAML.
 
@@ -522,7 +734,7 @@ How to update PyYAML in this project.
 |---|---|
 | `name`, `kind`, `pinned_in`, `upstream`, `procedure` | mandatory |
 | `kind` | `python-package`, `python-runtime`, `node-runtime`, `npm-package`, `npm-runtime`, `tool`, `docker-image`, `ollama-model`, `bmad-module` |
-| `pinned_in` | `lock files`, `.python-version`, the value of `NODE_VERSION_FILE`, `<NPM_ROOT>/package.json`, `<NPM_ROOT>/package-lock.json`, `docker-compose.yml`, `bmod.toml`, `module.yaml`, `BMAD script header`, `library tool constant`, `sorting configuration`, `CI Dockerfile`, `not pinned` |
+| `pinned_in` | `lock files`, `.python-version`, the value of `NODE_VERSION_FILE`, `<NPM_ROOT>/package.json`, `<NPM_ROOT>/package-lock.json`, `docker-compose.yml`, `bmod.toml`, `module.yaml`, `BMAD script header`, `library tool constant`, `sorting configuration`, `CI Dockerfile`, `not pinned`; with `COMPOSE_FILES`, each listed path, and `docker-compose.yml` only if it is listed |
 | `upstream` | `PyPI`, `uv Python list`, `npm registry`, `Homebrew API`, `GitHub releases`, `Docker Hub tags`, `Ollama registry`, `Node.js releases`, `local version only` |
 | `channel` | mandatory with `not pinned`, refused otherwise: `Homebrew formula`, `Homebrew cask`, `official installer`, `npm registry`, `Xcode Command Line Tools`, `fnm` |
 | `flags` | optional, list: `requires-reindex`, `major-watch-only` |
@@ -722,7 +934,7 @@ On a project that exists already, ask first what is missing, including the cited
 | `--lay documents` | the missing documents that your settings name | 0 |
 | `--lay instructions` | `CLAUDE.md`, and `<application>/CLAUDE.md` when that folder exists, each if absent | 0, or 4 inside a session |
 
-Each also answers 2 (usage, or project folder absent), 3 (read or write impossible; files already laid stay and a second run finishes) or 78 (settings or a place refused, or a Python other than 3.15; nothing written). A file, folder or link that already bears a name is never touched. A missing document is not laid into `.claude`, `.git` or `tools`, under the name of an instruction file, outside a `.md` name, behind a linked folder, or at the same path as another missing document. A refused `--into`, `--check` or `--unset` says "a model exists" on the line of a missing mandatory document; for your own checks of `/audit` (`documents.audit_checks`) and for `CLAUDE.md`, only `--models` and this page say so.
+Each also answers 2 (usage, or project folder absent), 3 (read or write impossible; files already laid stay and a second run finishes) or 78 (settings or a place refused, or a Python other than 3.15; nothing written). A file, folder or link that already bears a name is never touched. A missing document is not laid into `.claude`, `.git` or `tools`, under the name of an instruction file, outside a `.md` name, behind a linked folder, or at the same path as another missing document. A refused `--into`, `--check` or `--unset` says "a model exists" on the line of a missing mandatory document; for your own checks of `/audit` (`documents.audit_checks`), your measures (`documents.step_medians`) and `CLAUDE.md`, only `--models` and this page say so.
 
 The laid documents are models: adapt them to your project. They belong to you, and a new version never updates them. A project that kept the short orchestration file of version 2.0.2 replaces it by hand with the model (`--models` names the sections it lacks). The process rules describe guards that a new project does not have: without a push envelope held by Janus (`tools.push_envelope`), no session pushes (except through the publication command of rule B1, which serves the private workshop repository and refuses a public one) and the push is your own gesture.
 
@@ -760,6 +972,7 @@ Each names a tool or a page of your project, your reserved commands, or a list o
 | `tools.test_database_envelope` | program | tests against a throwaway database |
 | `tools.image_envelope` | program | builds the container image |
 | `documents.audit_checks` | document | your own checks of `/audit` |
+| `documents.step_medians` | document | your measures for the skill `estimation` (see below) |
 | `limits.reserved_commands` | list | commands the user alone runs, each a program name and optional words |
 | `limits.reserved_actions` | list | other actions reserved to the user, in a few words each |
 | `limits.closed_paths` | list | content folders and paths that the commands and Ada never read |
@@ -771,6 +984,23 @@ Each names a tool or a page of your project, your reserved commands, or a list o
 | `documents.demo_journey` | list | the demo journey test that receives the step of each product feature |
 | `documents.readme_sections` | list | the sections of your README |
 | `limits.required_settings` | list | names (`section.key`) of the optional settings your project cannot do without |
+
+`documents.step_medians` names one Markdown document of your own, with two tables filled from your measures. The skill `estimation` holds the method and no value; without the document, every computing time and the capacity of a release are `unknown`. The values below are invented.
+
+| Type of subject | Step | Median (min) | Measures | Window ends |
+|---|---|---|---|---|
+| feature | run | 10 | 12 | 2030-01-07 |
+| feature | pass | 40 | 7 | 2030-01-07 |
+| feature | review | 15 | 9 | 2030-01-07 |
+
+A step is `run`, `pass` or `review`; the types of subject are yours. A median covers 7 days, and its row is no longer used when the window ended more than 7 days ago.
+
+| Release | Computing time (min) | Tickets | Steps without a measure |
+|---|---|---|---|
+| v1.1.0 | 240 | 4 | 0 |
+| v1.2.0 | 300 | 5 | 0 |
+
+Published releases only, oldest first. The time is the sum, over the tickets delivered in the release, of the measured durations of their runs, passes and reviews; a shared pass counts in each of its tickets. Gestures and waiting are left out.
 
 `limits.protective_suites` takes one of two forms. With suites to protect, their names:
 
@@ -1021,7 +1251,9 @@ No empty line and no space at the start or end of a line. Each fragment of the f
 
 On a project without `.claude/settings.json`, `--check` exits with 1 ("missing or unreadable"): run `python3 tools/settings_assemble.py --write` yourself once, then `--check` exits with 0. `--write` replaces the whole file: first carry your existing settings over into `settings.base.json`. If the number of deny rules goes down, `--write` refuses, except with `--allow-fewer`.
 
-`--write` writes the file: run it yourself, not a session. `--list` needs `guard_marks`; `--check` and `--write` do not. Codes: 0 identical or written; 1 different; 2 usage or refusal (including an absent or wrong setting), nothing is written.
+Optional `settings_assemble.minimum_rules` of `workshop.json` (a whole number of 1 or more): `--check` exits with 1 when the assembly holds fewer rules. A project that lays `tests/settings_assemble/test_installed_settings.py` must set it: that test requires it wherever `.claude/` exists; the clone's command below leaves that test out.
+
+`--write` writes the file: run it yourself, not a session. `--list` needs `guard_marks`; `--check` and `--write` do not. Codes: 0 identical or written; 1 different, or fewer rules than the minimum; 2 usage or refusal (including an absent or wrong setting), nothing is written.
 
 ## The life of a ticket
 
@@ -1041,7 +1273,7 @@ Its settings are the section `ticket_life` of `workshop.json`, with `after_push.
 | `archive_tag_prefix` | `archive/` | prefix of the tag set on a branch before its worktree is removed |
 | `remove_command` | none | removes a worktree (receives the branch as its last argument, the archive tag already set); without it, `git worktree remove`, never forced |
 | `log_file` | `ticket-life.log` in the common Git folder | absolute path of the local log; refused when it is in the repository and not ignored by Git, since a question may hold a name |
-| `suites_command` | none | your full suites, started after a successful push: exit 0 all green, 75 another run is going on and nothing was started, any other code red; return 75 only before starting a suite, never the 75 of a child; they run in a worktree of the pushed commit, without the files that Git ignores |
+| `suites_command` | none | your full suites, started after a successful push or by `after_push.py check`: exit 0 all green, 75 another run is going on and nothing was started, 2 or an end by a signal nothing proven, any other code red; return 75 only before starting a suite, never the 75 of a child; they run in a worktree of the pushed commit, without the files that Git ignores |
 | `changes_folder` | `openspec/changes` | folder of the open changes, read on `main_ref` |
 
 A separate setting, `worktrees.limit` of `workshop.json` (a whole number, 1 or more; 5 when absent), is the number of worktrees open at once (rule W24 of the [rules](process/rules.md)). The session reads it when it opens a subject; no tool reads it and nothing blocks an opening.
@@ -1087,11 +1319,11 @@ The author receives at most one grouped gesture per version: reserved items, fro
 
 ## The end of a push
 
-After a successful push, `after_push.py` tells each ticket of the pushed commits what reached `main`, then removes the worktree of the pushed branch (never forced) when no ticket of that branch has work left, after setting the tag `<archive_tag_prefix><branch>` on its tip; the local branch goes with it. A push closes no ticket: the green pass does. With `suites_command`, the full suites then run on the pushed commit, and `passed` follows only when all are green. You need Git, Python 3 and zsh for the push file. The push goes to the branch named by the `main_ref` setting.
+After a successful push, `after_push.py` tells each ticket of the pushed commits what reached `main`, then removes the worktree of the pushed branch (never forced) when no ticket of that branch has work left, after setting the tag `<archive_tag_prefix><branch>` on its tip; the local branch goes with it. A push closes no ticket: the green pass does. With `suites_command`, the full suites then run on the commit of `main_ref`, and `passed` follows only when all are green (see [The check of main](#the-check-of-main)). You need Git, Python 3 and zsh for the push file. The push goes to the branch named by the `main_ref` setting.
 
-    cp <version>/tools/after_push.py <version>/tools/ticket_life.py <version>/tools/workshop_settings.py tools/
+    cp <version>/tools/after_push.py <version>/tools/ticket_life.py <version>/tools/workshop_settings.py <version>/tools/test_runs.py tools/
     cp <version>/tools/etapes/corps-poussee.zsh tools/etapes/
-    chmod u+w tools/after_push.py tools/ticket_life.py tools/workshop_settings.py tools/etapes/corps-poussee.zsh
+    chmod u+w tools/after_push.py tools/ticket_life.py tools/workshop_settings.py tools/test_runs.py tools/etapes/corps-poussee.zsh
 
 Add to `workshop.json` (the commands are invented):
 
@@ -1113,9 +1345,44 @@ Add to `workshop.json` (the commands are invented):
 - **After the push**: `done --branch <branch> --ticket <key> --from <commit> --to <commit>` (the body of the push file fills both ends). Nothing is done if `--to` is not in `main_ref`. `--gesture-left` puts `--ticket` in Waiting, with the text of `--gesture-file` if given; in the push file, set `GESTURE_LEFT=1` and `GESTURE_FILE`. A failure gives a warning line and the code stays 0.
 - **What already exists**: `worktrees` lists the linked worktrees; `worktrees --remove` removes those that are on a branch, merged into `main_ref`, without modification and carrying at least one commit made on the branch. The others are kept, with the reason.
 
+### The check of main
+
+The check runs `suites_command` on the commit that `main_ref` names at that moment, without a fetch, so one run takes every push made since the last one. It never runs in the push path, and nothing is reverted: a red is corrected forward.
+
+    python3 -I tools/after_push.py check [--wait <minutes>] [--again]
+    python3 -I tools/after_push.py state
+
+- **When.** The setting `after_push.check`: `"each"` (when absent), `done` starts the check after each push; `"grouped"`, `done` starts nothing and one `check` takes every push made since. A night task may call `check` in both cases, with `RUN_SUITES_TRIGGER=night` (without it, the trigger is `push`).
+- **Codes of `check`.** 0 main is green, 1 main is red, 2 nothing proven (incomplete, interrupted, setting absent, wrong argument), 75 the place is taken. `--wait` tries a taken place again every minute. No suite starts on the last green commit, whose tickets are told again, nor on the last red one without `--again`.
+- **A red.** The commit is kept in `refs/after-push/last-red`, and each red suite gets one line: its cause and, as candidates, the commits since its last green run in the record of test runs (ten at most), with their ticket keys. A candidate is a commit to look at, not a proof. It needs `test_runs.py` beside `after_push.py`, and a record (`launcher.records`); without them the candidates are the commits since the last green commit.
+- **`state`** says whether main is green, red or not checked, since when this machine saw it move without a check, and the last green commit; it runs no suite, uses no network and writes nothing. The program or agent that writes your morning report calls it and reports its lines in your language.
+
+**Linear main.** The setting `after_push.linear_main` (`true` or `false`; off when absent) makes `ready` and `push` refuse, before the simulation or the push, a tip that main cannot take as it is. There are two refusals: main has moved (the tip does not contain `main_ref`), and main is linear (the branch brings a merge commit). Both give the command to run, then review and test the new tip; the tool never replays the branch:
+
+    git rebase <main_ref>
+
+The setting needs `workshop_settings.py` beside `after_push.py`.
+
+Limits: main is read as this machine last saw it; a red run made by another command than `check` is not shown by `state`; a suite that fails at random may give candidates that have nothing to do with it.
+
 A worktree that contains another worktree, or a file ignored by Git (outside `__pycache__/*.pyc`, which Python rewrites), is kept and listed: the removal would delete it. Also kept: a file hidden from `git status` (assume-unchanged, skip-worktree) and a folder that Git cannot read. After a successful push, an interruption during the end does not change the code.
 
 A worktree just created, or only updated, is kept and listed ("no commit of the branch's own"), as is one whose branch reference log is empty or expired. Limit: nothing says whether a session is working in an already merged worktree (lock it with `git worktree lock`, or read the list before `--remove`).
+
+## Switches
+
+A switch keeps an unfinished subject on main, turned off. Declare it in `workshop.json` (invented name; letters, digits, `_` and `-`):
+
+    "switches": {"new-report": "off"}
+
+The code of the subject asks for its switch at its entry point and does nothing when it is off. Copy `tools/workshop_settings.py` into your `tools/` (`chmod u+w` after the copy), then ask from a command, which prints `on` or `off` (code 0), or from Python, which gets `True` or `False`:
+
+    python3 -I tools/workshop_settings.py switch new-report
+    workshop_settings.switch(root, "new-report")
+
+A switch is on only with the value `"on"`; absent, or without the section, it is off. Another value, or settings that cannot be read, is an error and never "on": code 2 with the setting named, `SettingsError` in Python. A program in another language calls the command or reads the same key. Tests give their own settings file, so both states are tested. When the subject is finished, its last commit removes the question from the code and the name from `switches`: the section lists what is on main and not finished.
+
+A switch is never a protection: masking, rights, guards and hooks do not read one.
 
 ## Exporting the tickets
 
@@ -1231,6 +1498,22 @@ To withdraw the key (leak, end of use), one command; the publication command the
 
     gh repo deploy-key delete "$(gh repo deploy-key list --repo <owner>/<repository> --json id,readOnly --jq '.[] | select(.readOnly | not) | .id')" --repo <owner>/<repository>
 
+## The answers on a release
+
+The release notes end with three yes/no questions: I used it; it changed a decision; I would miss it. Each user answers the person who sent the notes, by any means. That person types each answer:
+
+    python3.15 -I -B <version>/tools/release_answers.py <project> <release> [<used> <decision> <miss>]
+
+With three words `yes` or `no`, in the order of the questions, one answer is added; without them, the totals are shown. `<release>` is the name in the notes, 1 to 80 printable characters; the tool does not check that the release exists. Exit codes: 0 added or shown; 2 usage; 3 answers file unreadable or not written; 78 setting missing or refused.
+
+The totals are kept in `release-answers.json`, in the folder of `folders.workshop`, which must exist. It holds four numbers per release and no name, date or comment; nothing is sent. The tool cannot see that a person answers twice. A typing mistake is corrected by hand in the file. Limit: with one answer, or when all agree, the totals show what each person said to anyone who knows who answered.
+
+## The version a release carries
+
+`push_workshop.py` refuses (code 95) a commit whose `VERSION` is not the number of the newest entry of `docs/versions.md` (`## Version <number>`, with or without a text in parentheses). `publish_release.py` takes the optional setting `version_file`, a path of the built edition without `..` (for instance `VERSION`): that file must hold the number of the tag, without its `v`. Otherwise, or when the file is absent, `dry-run` ends with code 78 and a sending with code 13, with nothing sent. Without the setting, `dry-run` says that the version file was not checked.
+
+Before anything is sent, `publish` (and `depart`) play the rehearsal again and send nothing unless every pre-push guard is proven to have played: they end with code 78 when a guard of the private or public repository is not verified, with code 15 when a dry push is refused or fails, and with the code of the refusal when the preparation itself is refused. The public copy is checked again after the rehearsal. A version already sent, whose release remains, is not concerned.
+
 ## The scheduled departure
 
 Off unless the settings of `publish_release.py` hold the block `departure`. With it, a version of the public edition leaves without the typed "y", and only when all six hold at the moment of the departure:
@@ -1266,7 +1549,7 @@ An announcement ends when the version leaves, on a red, on a stop, or on a diffe
 
 A refusal that did not reach the author is sent again at each run until `tell` returns 0; it never reopens the announcement. Once the announced commit is public, or may be, the message says so instead of "nothing leaves", and the next run finishes the release, whatever turned red, was stopped or changed in the review and trial since. The release is never made from another text than the announced one: if the notes, the release file or the laid copy changed, the author is told that the version is public and its release is missing, to finish by hand with `publish`.
 
-A stop given once the version is public answers "version already public, stop has no effect", and the author is told the same sentence when `depart` ends the announcement. A public push that is not answered in time is never undone: the version may be public, and the next run reads the public repository, then finishes the release or sends again. A file `depart` cannot write (journal, `departures.jsonl`) sends nothing and is told. In `depart` only, a Git call that uses the network is stopped after 120 seconds.
+A stop given once the version is public answers "version already public, stop has no effect", and the author is told the same sentence when `depart` ends the announcement. A public push that is not answered in time is never undone: the version may be public, and the next run reads the public repository, then finishes the release or sends again. A file `depart` cannot write (journal, `departures.jsonl`) sends nothing and is told. In `depart` and `trigger`, a Git call that uses the network is stopped after 120 seconds. For `trigger`, those of the rehearsal included, a dry push stopped that way is "not verified": nothing is written and the next run tries again.
 
 A known limit that is not a red goes in the notes and in a ticket, not in a reserve. The audit, the trial and the announcement are files a session can write: the tool proves that they name the right commit, not who wrote them, and the frozen copy protects against errors, not against a malicious session.
 
@@ -1286,20 +1569,55 @@ A preparation that fails is told once; a new green pass, or a release completed 
 
 With `wait_for_y` at `true`, `depart` sends nothing (code 4) and `trigger` ends the announcement once the version is published, stopped or different from what was announced. For a tag already announced and not yet public, `publish` sends only the announced commit: it refuses, before its question and again after the "y", when that version changed or its release is no longer complete. A stopped version can still be sent by `publish`. A tag never announced is published as without the key. A tag `v<version>` that the private repository (local, remote or both) already holds on exactly the published commit is accepted and never recreated, moved or deleted; on another commit it is refused.
 
-**The project writes itself**: the scheduled tasks that call `depart` and `trigger`, the programs `tell`, `read_command` and `prepare`, the install and demo commands of the trial (`edition_trial.py` runs them and writes its result file), and the lines of its morning report while an announcement is open.
+**The project writes itself**: the scheduled tasks that call `depart` and `trigger`, the programs `tell`, `read_command` and `prepare`, the install and demo commands of the trial (`edition_trial.py` runs them and writes its result file), and the lines of its morning report while an announcement is open, before its scheduled time.
+
+**Announcement left open.** Set `publication.laid_copy` in `workshop.json` to the folder of the laid copy (absolute or `~/...`): `{"publication": {"laid_copy": "~/publication-copy"}}`. The morning report then runs `python3.15 -I <version>/tools/open_announcement.py <project>`, which writes nothing. It prints one line and ends with code 1 when an announcement is still open after its scheduled time, the first moment from the announcement plus `delay_hours` that is inside `hours`. It prints nothing (code 0) when there is nothing to show, with `wait_for_y` at `true`, and without the setting. Code 3: the laid copy or `departures.jsonl` cannot be read; code 78: `workshop.json` or the setting is refused.
+
+## The names check
+
+`tools/check_names.py` reads a push, a range of commits, a free text and the published repository with one set of rules for names, identifiers, secrets and identities. A finding is said by its kind and its place, never by its value; what cannot be searched (binary file, submodule, text that is not UTF-8, signature, file embedded as base64) is refused. **Nothing calls it yet.** Before it replaces a check you already have, run both on the same commits: the new one must refuse everything the former one refuses.
+
+The settings are one JSON file kept outside Git; copy `models/names-check.json` and replace every value. All keys are required, and paths are absolute. `labels`, `identifiers`, `workspace_paths`, `secret_variables`, `public_identity`, `tolerated_line`, `forbidden_history` and `other_hooks` also take `"none"`, written on purpose. `python` is a Python that has PyYAML when `labels` is declared. Every section named in `labels` must be in the labels file, even with no entry. `other_hooks` never names the repository's own `pre-push`: `lay` writes that file and keeps the former one aside, so name the file it points to or a copy elsewhere.
+
+The author runs, outside a session: `lay <new folder> --commit <full commit> --settings <file>` (with `--base <full commit>` while there is no state file), then `count`, which records the length of the lists; `accept <public address> <full commit>` sets aside one published finding, `unsearched` lists the labels the rules do not search, and `restore <folder>` puts the former hook back. A change of settings is a new laying in a new folder. The commands `lay` and `restore` act on the repository of the current folder.
+
+A key or a source that is malformed, empty or can never match is refused, for every check and for `count`; it is never ignored:
+
+- **Settings** (`settings: <key>`): a value of another type; a secret variable that is not a bare name, or that ends with `_` with `suffix` at `true`; a branch written with `refs/` or that Git cannot name; a workspace path that is relative, `/` or a pattern; a tolerated file that is not a plain path from the root of the repository, or a sentence of several lines; an identity that no commit can hold (`<`, `>`, a line break, spaces around it); an address with spaces around it.
+- **Sources** (the kind of the source): a file that is absent, empty, all comments, not UTF-8 or UTF-16 without its mark (generic names and common words included); an entry made of invisible characters only; a section of `labels` that is not a list of labels.
+- **Counts**: each file of `names` must keep at least half of the entries recorded for it by `count`, whatever the others hold. With several files, a state that holds one number only is refused until `count` is run again.
+
+Written limits:
+
+- A shell default on a declared secret variable is refused whatever it holds (`${VAR:-value}`, `-`, `:=`, `=`; a reference or a placeholder too), and the message names the variable; an empty one (`${VAR:-}`) passes. `${VAR:+value}`, `${VAR+value}` and the array index form `${VAR[0]:-v}` are not refused.
+- These entries are admitted without a word: a labels section present but empty beside a full one, an identifier under three characters beside a longer one, a generic name or a common word that meets no label, a comment line. A `#` after a value on the same line belongs to the value.
+- A well-formed value that names nothing real (misspelt variable, former folder, branch that no longer exists) is not seen.
+- For an agreed author, committer or tagger, identifiers (the case author included) are compared only as written: a person's name written without its accent, with its words in another order or without its hyphen passes there. To have it read in every form, add that name to a file of `names`.
+- A hook named in `other_hooks` is not fingerprinted: a change of it is not seen here.
+- Editing a line next to an accepted name is refused under the new commit until the name is removed.
+- A commit that `--base` sets aside and that is not published is not read by the hook: give a base already published.
+- The replay reads branches and tags, not pull request references, nor a commit reachable from none of them.
+- A project's ticket tool does not show what its `text_check` prints: a register number in a ticket is seen only when `text` is run directly.
+- Run outside a repository, `replay` reads everything and gives its usual code and result, but the base stays (`base unchanged: the current folder is not in a repository`): run it from the repository where the hook is laid.
 
 ## Contents
 
 | File | Role | Settings |
 |---|---|---|
+| `tools/check_names.py` | check of names and secrets on a push, a range, a text and the published repository (see "The names check") | its laid `names-check.json`, model `models/names-check.json` |
 | `tools/spec_drift.py` | drift check of the OpenSpec MODIFIED blocks | none |
 | `tools/install_sheets.py` | filling and checking of the sheets, commands and skills templates (see "The sheet settings") | `workshop.json` at the root of the project |
 | `tools/install_version.py` | extraction of a version into a folder of its own name | versions folder: argument `--into`, never a default value; repository: argument `--from`, otherwise the one that holds the tool |
 | `tools/edition_trial.py` | installs a built edition into a new empty folder, plays its demo and writes the result file (see "Trying the built edition") | section `edition_trial` of `workshop.json` |
 | `tools/publish_release.py`, `tools/release_install.py` | records a proven pass and the reviews of one commit, plays a dry run, then publishes, by hand or by a scheduled departure (see "The scheduled departure"); `release_install.py` lays the frozen copy it runs from, a gesture of the author refused in a session (see the header of each file) | the file given by `--settings`, laid as `settings.json` beside the copy |
+| `tools/release_answers.py` | adds the three yes/no answers of one user to the totals of a release, or shows them (see "The answers on a release") | `folders.workshop` in `workshop.json` |
+| `tools/open_announcement.py` | one line when a publication announcement is still open after its scheduled time, read only (see "The scheduled departure"); `publish_release.py` and `workshop_settings.py` beside it | `publication.laid_copy` in `workshop.json` |
 | `tools/queue_check.py` | check of the queue (order and composition of the releases) against an export of the tickets, read only (see `docs/queue.md`) | section `queue` of `workshop.json` |
-| `tools/run_suites.sh` | small launcher: runs in series the suites declared in `workshop.json` (see "Run your project's tests") | section `launcher` of `workshop.json` |
-| `tools/workshop_settings.py` | reading of a setting of `workshop.json` and of the list of suites (read by `run_suites.sh`) | `workshop.json` at the root of the tree processed |
+| `tools/run_suites.sh` | small launcher: runs, in series or several at once, the suites declared in `workshop.json` (see "Run your project's tests") | section `launcher` of `workshop.json` |
+| `tools/file_times.py` | the recorder of test files: runs `unittest discover` and writes the time of each file; `run_suites.sh` uses it, a wrapper may (see "Run your project's tests") | the variable `TEST_RECORDER_OUT` |
+| `tools/test_runs.py` | the record of the test runs: one row per suite run and per pass, kept outputs of the reds, summary of the lost minutes (see "Run your project's tests") | `record` and `summary` take everything as arguments |
+| `tools/test_dashboard.py` | one HTML page from the record of test runs: reds, causes, candidate needs, runs again and slowest tests (see "Run your project's tests") | everything as arguments |
+| `tools/workshop_settings.py` | reading of a setting of `workshop.json` and of the list of suites (read by `run_suites.sh`); command `switch` (see [Switches](#switches)) | `workshop.json` at the root of the tree processed |
 | `tools/lab_paths.py`, `tools/lab_paths.sh` | the folders and local files of a project, in Python and in bash or zsh; the modules open no local file (see "Saying where your project's folders are") | `hooks/lab_paths.tsv`, beside the two modules, written by the project; no default value |
 | `tools/relais_session.py` | relay from one session to the next: reminder when the context fills up, writing then resuming of a relay | `hooks/session_relay.json` and `hooks/lab_paths.tsv`, beside the tool (see "The session relay") |
 | `tools/pilot.py`, `tools/pilot_messages.py` | state of the worktrees, freeze during the finishing of a branch, handover notes, pending gestures | `pilot_project.py`, beside the tool, written by the project (see "The pilot") |
@@ -1313,7 +1631,7 @@ With `wait_for_y` at `true`, `depart` sends nothing (code 4) and `trigger` ends 
 | `tools/night_file.py`, `tools/night_file_messages.py` | night file in Markdown, read only: merges, proofs, deliveries, measures, lead times, night of the trunk, push path | `night_settings.json`; `hooks/lab_paths.tsv`; the companion module `echappements` of the project, and `backlog` if there is one |
 | `tools/night_settings.py` | reading and checking of `night_settings.json` (Python module) | `night_settings.json`, beside the module, written by the project; no default value |
 | `tools/simulation_geste.py`, `tools/etapes/modele-geste.zsh`, `tools/etapes/modele-piege-fin.sh` | dry run of a gesture and templates of the step files (see "Simulating a gesture and assembling the settings") | section `simulation_geste` of `workshop.json` |
-| `tools/settings_assemble.py` | assembly and list of the Claude Code deny rules | section `settings_assemble` of `workshop.json` (`--list` only) |
+| `tools/settings_assemble.py` | assembly and list of the Claude Code deny rules | section `settings_assemble` of `workshop.json` (`guard_marks` for `--list`, `minimum_rules` for `--check`) |
 | `tools/container_cleanup.py` | cleaning of the container machine: throwaway containers and images of the CI and the tests, build cache; list only without `--apply`, no volume (settings described at the head of the file) | section `container_cleanup` of `workshop.json` |
 | `tools/suite_search.py` | search for the suites a change calls for (path or name, families, learned links, imports) and the heavy suites to defer (Python module) | all values through `configure()`, from an entry written by the project; no default value (list at the head of the module) |
 | `tools/third_party_skill_check.py` | read-only, offline check of a third-party skill: same files and same fingerprints as the tree of the upstream commit given by `git ls-tree -r`, in quarantine (`--quarantine`) then installed (`--skill-path`, `--installed`); set-aside files written in `set-aside.tsv`; codes 0 identical, 1 gap, 2 unusable reference or wrong usage; no file of the skill is run (quarantine folder described at the head of the tool). After an installation, the check is made on a fresh extraction of the commit (clone or `git archive`): a green on the folder that has just been copied proves nothing about the commit. `adapted.tsv` is read only with `--installer` (skill laid by an installer); a green names the files of the skill set aside and each adapted file | none |
@@ -1334,7 +1652,7 @@ The recorder must:
 2. Read the variable `RUN_ALL_FILE_TIMES_OUT` (the file to write) and remove it from the environment before the tests start.
 3. Append one line per test file as soon as that file ends, so that a suite cut at its time limit keeps them: `file<TAB>tests<TAB>seconds<TAB>ok|fail`. A line without four fields is dropped.
 
-A recorder that answers `--help` and then fails at the run leaves the suite red: it is not run again without it. The engine appends the lines, after the run identifier and the suite name, to `RUN_ALL_FILE_DURATIONS` (by default `file_durations.tsv` beside the durations file of the launcher). A launcher without a durations file, such as `run_suites.sh`, still uses the recorder but writes nothing.
+A recorder that answers `--help` and then fails at the run leaves the suite red: it is not run again without it. The engine appends the lines, after the run identifier and the suite name, to `RUN_ALL_FILE_DURATIONS` (by default `file_durations.tsv` beside the durations file of the launcher). This recorder of yours serves the Python discovery suites of a launcher that loads the engine; `run_suites.sh` declares commands, never such a suite, and uses the delivered `tools/file_times.py` (see [above](#5-the-record-of-the-runs)).
 
 The tests are under `tests/`. `tests/example_project/` runs each tool of an installed version on a small fictitious bike rental project. The specs of `tests/spec_drift/oracle/` are fictitious: they serve as trial data.
 
@@ -1375,7 +1693,7 @@ These tools read their settings beside them (or in the tree that holds them), no
 
 ## Test Oarcrew itself (from its clone)
 
-Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `step_simulation` and `example_project`) and `sh`, and the usual Unix commands (`awk`, `basename`, `cat`, `cut`, `date`, `dirname`, `env`, `find`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mkfifo`, `mktemp`, `mv`, `pgrep`, `pkill`, `printenv`, `ps`, `readlink`, `rm`, `sed`, `sleep`, `sort`, `tail`, `tee`, `tr`); neither container nor database. Only `tools/yaml_strict.py`, `tools/composants.py` and the suites `yaml_strict`, `components` and `example_project` require PyYAML: `uv` adds it for the duration of the command (download at the first launch), because `python3.15 -I` does not see a package installed for a single user. Never during a run or a complete pass of the project that uses Oarcrew, on the same machine.
+Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `step_simulation` and `example_project`) and `sh`, and the usual Unix commands (`awk`, `basename`, `cat`, `cut`, `date`, `dirname`, `env`, `find`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mkfifo`, `mktemp`, `mv`, `pgrep`, `pkill`, `printenv`, `ps`, `readlink`, `rm`, `sed`, `sleep`, `sort`, `tail`, `tee`, `tr`); neither container nor database. Only `tools/yaml_strict.py`, `tools/composants.py` and the suites `yaml_strict`, `components`, `names_check` and `example_project` require PyYAML: `uv` adds it for the duration of the command (download at the first launch), because `python3.15 -I` does not see a package installed for a single user. Never during a run or a complete pass of the project that uses Oarcrew, on the same machine.
 
     python3.15 -I -B -m unittest discover -s tests/after_push -q
     python3.15 -I -B -m unittest discover -s tests/ticket_life -q
@@ -1398,8 +1716,13 @@ Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `step
     python3.15 -I -B -m unittest discover -s tests/loosened_tests -q
     python3.15 -I -B -m unittest discover -s tests/push_workshop -q
     python3.15 -I -B -m unittest discover -s tests/queue_check -q
+    python3.15 -I -B -m unittest discover -s tests/open_announcement -q
+    python3.15 -I -B -m unittest discover -s tests/release_answers -q
     python3.15 -I -B -m unittest discover -s tests/tickets_export -q
     python3.15 -I -m unittest discover -s tests/run_suites -q
+    python3.15 -I -B -m unittest discover -s tests/test_runs -q
+    python3.15 -I -B -m unittest discover -s tests/test_dashboard -q
+    python3.15 -I -B -m unittest discover -s tests/file_times -q
     python3.15 -I -m unittest discover -s tests/spec_drift -q
     python3.15 -I -B -m unittest discover -s tests/third_party_skill_check -q
     python3.15 -I -B -m unittest discover -s tests/version_line -q
@@ -1409,6 +1732,7 @@ Python standard library, Git, bash (`/bin/bash`), zsh (suites `lab_paths`, `step
     python3.15 -m unittest discover -s tests/suite_engine -q
     python3.15 -I -B -m unittest discover -s tests/suite_search -q
     uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/yaml_strict -q
+    uv run --with pyyaml==6.0.5 python -I -B -m unittest discover -s tests/names_check -q
     python3.15 -I -B -m unittest discover -s tests/step_simulation -k test_step_simulation. -k .Declarations. -k .Requetes. -k .ControleAgents. -k .ControleRevue. -k .ControleMotDePasse. -k .ControleRequete. -k .Planifier. -k .Conclure. -k .EchoMasque. -k .MasqueEtenduModele. -k .ValeursModele. -k .ArretModele. -k .BlocModele. -k .TemplateTest. -k .SimulationBloc.test_un_ -k .SimulationBloc.test_le_bloc -k .SimulationBloc.test_redefinition -k .SimulationBloc.test_sortir -k .Refusals. -k .Uses. -k .Blanks. -k .Code. -k .Header. -k .Simulated. -k test_steps_folder. -k test_lost_journal. -k test_step_list. -k test_admitted_forms. -k test_main_writes. -k test_launch_log. -q
     python3.15 -I -B -m unittest discover -s tests/settings_assemble -k .Assemblage. -k .ModeWrite. -k .ModeCheck. -k .Refus. -k .Marks. -k .MissingReader. -q
     bash tests/fin_piege/test_fin_piege.sh

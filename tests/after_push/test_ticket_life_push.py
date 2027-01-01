@@ -1,4 +1,4 @@
-"""Ticket life (R-1064) at the end of a push: tools/after_push.py, the body of a push step and tools/ticket_life.py.
+"""Ticket life at the end of a push: tools/after_push.py, the body of a push step and tools/ticket_life.py.
 
     python3 -I -B -m unittest discover -s tests/after_push -p test_ticket_life_push.py -q
 
@@ -7,6 +7,7 @@ remote, the fake tracker of tests/ticket_life, a fake suites command. No network
 """
 import json
 import os
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -333,6 +334,40 @@ class Suites(Push):
         self.assert_open("R-12", "Code")
         self.passed()
         self.assert_delivered("R-12")
+
+    def test_incomplete_or_not_started_delivers_nothing(self):
+        """Scenario "End of a push" of "An incomplete pass delivers and publishes nothing"."""
+        cases = {2: "suites incomplete (code 2), no ticket delivered", 75: "suites not started (another run is going on)"}
+        for code, message in cases.items():
+            with self.subTest(code=code):
+                self.setUp()
+                marker = self.suites(code)
+                self.work()
+                output = self.end()
+                self.assertTrue(marker.exists())
+                self.assertIn(message, output)
+                self.assertNotIn("suites red", output)
+                self.assertEqual(self.git(self.repo, "for-each-ref", "refs/ticket-life/last-green-pass"), "")
+                self.assert_open("R-12", "Code")
+
+    def test_end_of_a_push(self):
+        """Scenario "End of a push" of "Each suite run leaves one row": the real launcher, run by after_push.py."""
+        records, seen = self.base / "records", self.base / "suite-environment"
+        content = self.read_settings()
+        content["ticket_life"]["suites_command"] = ["/bin/bash", str(harness.WORKSHOP / "tools" / "run_suites.sh")]
+        content["launcher"] = {"timeout": 60, "records": str(records),
+                               "suites": [{"name": "unit", "folder": "tests/unit", "command": f"env > '{seen}'; echo ok"}]}
+        self.on_main("suites", {"tests/unit/present.txt": "x\n", "workshop.json": json.dumps(content)})
+        self.work()
+        self.end()
+        names = [line.split("=")[0] for line in seen.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([n for n in names if n.startswith("RUN_SUITES_") and n != "RUN_SUITES_OVERLAP"], [])
+        database = records / "runs.sqlite3"
+        self.assertTrue(database.is_file(), "the pass of the push is not recorded")
+        connection = sqlite3.connect(database)
+        self.addCleanup(connection.close)
+        self.assertEqual(connection.execute('SELECT "trigger", branch, ticket FROM "pass"').fetchall(),
+                         [("push", BRANCH, "R-12")])
 
     def test_red_pass(self):
         marker = self.suites(1)

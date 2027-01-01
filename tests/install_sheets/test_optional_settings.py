@@ -74,6 +74,7 @@ class OptionalCase(unittest.TestCase):
             if "/" in value:
                 self.write(self.project / value, f"invented {key}\n")
         self.write(self.project / base.OPTIONAL["documents"]["audit_checks"], "invented checks\n")
+        self.write(self.project / base.OPTIONAL["documents"]["step_medians"], "invented medians\n")
         self.write_settings()
 
     def rendered(self):

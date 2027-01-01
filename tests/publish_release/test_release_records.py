@@ -273,6 +273,13 @@ class Reserves(ReleaseCase):
         self.expect(self.publish(), 0)
         self.assertIn("## Known limits\n\n- A title is cut", self.releases()[TAG]["body"])
 
+    def test_added_known_limit_comes_before_the_closing_questions(self):
+        self.ready(reserves=[{"text": "A title is cut", "visible": True}])
+        self.notes.write_text("# Bikes\n\nBaskets.\n\n## Was it useful?\n\n- Did the baskets help?\n", encoding="utf-8")
+        self.expect(self.publish(), 0)
+        self.assertEqual(self.releases()[TAG]["body"], "# Bikes\n\nBaskets.\n\n## Known limits\n\n- A title is cut\n\n"
+                                                      "## Was it useful?\n\n- Did the baskets help?\n")
+
     def test_invisible_reserve_leaves_the_notes_unchanged(self):
         candidate = self.ready(reserves=[{"text": "The mechanical proof is red", "visible": False}])
         self.expect_candidate(candidate)

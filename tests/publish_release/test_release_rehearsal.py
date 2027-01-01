@@ -11,16 +11,17 @@ from release_case import IDENTITY, TAG, ReleaseCase
 
 
 class Rehearsal(ReleaseCase):
-    def refused_alike(self, code, *texts, pushes=0):
-        """The dry run and then the real command refuse with the same message; nothing moves.
+    def refused_alike(self, code, *texts):
+        """The dry run and then the real command refuse with the same message; nothing moves and no real push is made.
 
-        pushes: the public pushes the real command attempts; a guard of git push only answers once the push is called."""
+        A guard of git push answers the dry push of the rehearsal, so its refusal stops the command before any real push."""
         outside = self.outside_state()
         self.expect_not_ready(*texts)
         self.assertEqual(self.outside_state(), outside)
         self.expect(self.publish(), code, *texts)
         self.assertEqual(self.outside_state(), outside)
-        self.assertEqual(len(self.public_pushes()), pushes)
+        self.assertEqual(self.public_pushes(), [])
+        self.assertEqual([call["argv"] for call in self.calls("git", "push") if "--dry-run" not in call["argv"]], [])
 
     def hook_of_git(self):
         path = self.copy / ".git/hooks/commit-msg"
@@ -64,7 +65,6 @@ class Rehearsal(ReleaseCase):
 
     def test_guard_before_sending_that_refuses(self):
         for folder, code, message in (("repo", 15, "git push failed"), ("copy", 15, "sending refused by the public repository")):
-            pushes = 1 if folder == "copy" else 0   # refused by the guard: the public refs, compared above, have not moved
             with self.subTest(folder=folder):
                 self.world_up()
                 self.ready()
@@ -72,7 +72,9 @@ class Rehearsal(ReleaseCase):
                 path.parent.mkdir(exist_ok=True)
                 path.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
                 path.chmod(0o755)
-                self.refused_alike(code, message, pushes=pushes)
+                self.refused_alike(code, message)
+                # both guards were asked, dry, by the dry run and again by publish: private push, then the atomic public one
+                self.assertEqual(["--atomic" in call["argv"] for call in self.calls("git", "push")], [False, True] * 2)
 
     def test_settings_of_the_private_repository(self):
         self.ready()

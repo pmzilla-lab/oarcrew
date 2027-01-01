@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -22,6 +23,8 @@ BASE = {
     "permissions": {"deny": [], "allow": ["Bash(ls*)"]},
     "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo \"x\""}]}]},
 }
+IDENTICAL_4 = "settings_assemble : identique (4 règles deny)\n"
+UNDER_4 = "settings_assemble : 3 deny rules, fewer than the minimum 4 (settings_assemble.minimum_rules)\n"
 
 
 def lancer(*arguments) -> tuple[int, str]:
@@ -29,6 +32,16 @@ def lancer(*arguments) -> tuple[int, str]:
     with contextlib.redirect_stdout(sortie):
         code = sa.principal(list(arguments))
     return code, sortie.getvalue()
+
+
+def is_linked_worktree(root):
+    """.git is a file naming an entry of a worktrees folder of a git directory, not a separate one or a submodule."""
+    try:
+        line = (root / ".git").read_text(encoding="utf-8").strip()
+        gitdir = root / line.removeprefix("gitdir: ")
+        return line.startswith("gitdir: ") and gitdir.parent.name == "worktrees" and (gitdir / "commondir").is_file()
+    except (OSError, ValueError):
+        return False
 
 
 class RacineTemporaire(unittest.TestCase):
@@ -54,6 +67,15 @@ class RacineTemporaire(unittest.TestCase):
         self.fragment("02-b.txt", "Bash(rm *b*)", "Edit(./b)")
         self.ordre("01-a.txt", "02-b.txt")
 
+    def git_file(self, folder, *, commondir=False):
+        """A .git file naming `folder`, laid as Git lays it; only a linked worktree's folder holds commondir."""
+        gitdir = self.racine / folder
+        gitdir.mkdir(parents=True)
+        (gitdir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        if commondir:
+            (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+        (self.racine / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+
     def instantane(self) -> dict:
         return {str(p.relative_to(self.racine)): (p.read_bytes(), p.stat().st_mtime_ns)
                 for p in sorted(self.racine.rglob("*")) if p.is_file()}
@@ -67,6 +89,13 @@ class RacineTemporaire(unittest.TestCase):
 
 
 class DepotReel(unittest.TestCase):
+    def setUp(self):
+        if os.path.lexists(RACINE / ".claude"):
+            return
+        if is_linked_worktree(RACINE):
+            self.skipTest("new working copy (linked git worktree): .claude/ is not installed here")
+        self.fail(".claude/ is missing: only a new working copy (a linked git worktree) may skip these tests")
+
     def test_assemblage_identique_au_fichier_actuel_octet_pour_octet(self):
         texte, regles, _ = sa.assembler(RACINE)
         actuel = (RACINE / ".claude" / "settings.json").read_bytes()
@@ -235,6 +264,183 @@ class ModeCheck(RacineTemporaire):
         avant = self.instantane()
         self.assertEqual(lancer("--check", "--root", str(self.racine))[0], 2)
         self.assertEqual(self.instantane(), avant)
+
+    def program(self, *arguments, tool=RACINE / "tools" / "settings_assemble.py"):
+        """The tool run as a program, in a process of its own: its code and everything it printed."""
+        done = subprocess.run([sys.executable, "-I", "-B", str(tool), *arguments, "--root", str(self.racine)],
+                              capture_output=True, text=True, encoding="utf-8", cwd=self.racine)
+        return done.returncode, done.stdout + done.stderr
+
+    def assembled(self):
+        """Two fragments of 4 rules in all, and the settings assembled from them."""
+        self.deux_fragments()
+        self.assertEqual(lancer("--write", "--root", str(self.racine))[0], 0)
+
+    def remove_one_rule_from_settings(self):
+        path = self.racine / ".claude" / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        settings["permissions"]["deny"].pop()
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+
+    def workshop(self, text):
+        (self.racine / "workshop.json").write_text(text, encoding="utf-8")
+
+    def minimum(self, value):
+        self.workshop(json.dumps({"settings_assemble": {"minimum_rules": value}}))
+
+    def test_the_program_returns_the_code_of_its_check_on_identical_settings(self):
+        self.assembled()
+        self.assertEqual(self.program("--check"), (0, IDENTICAL_4))
+
+    def test_the_program_returns_1_on_different_settings_and_changes_no_file(self):
+        self.assembled()
+        self.remove_one_rule_from_settings()
+        before = self.instantane()
+        code, output = self.program("--check")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.instantane(), before)
+
+    def test_no_flag_is_check_on_identical_then_different_settings(self):
+        self.assembled()
+        for name, expected in (("identical", 0), ("different", 1)):
+            with self.subTest(settings=name):
+                if name == "different":
+                    self.remove_one_rule_from_settings()
+                before = self.instantane()
+                checked = self.program("--check")
+                self.assertEqual(checked[0], expected, checked[1])
+                self.assertEqual(self.program(), checked)
+                self.assertEqual(self.instantane(), before)
+
+    def test_exactly_the_minimum_is_green(self):
+        self.assembled()
+        self.minimum(4)
+        self.assertEqual(self.program("--check"), (0, IDENTICAL_4))
+
+    def test_one_rule_under_the_minimum_is_red(self):
+        self.assembled()
+        self.fragment("02-b.txt", "Bash(rm *b*)")
+        self.assertEqual(lancer("--write", "--allow-fewer", "--root", str(self.racine))[0], 0)
+        self.minimum(4)
+        before = self.instantane()
+        self.assertEqual(self.program("--check"), (1, "settings_assemble : identique (3 règles deny)\n" + UNDER_4))
+        self.assertEqual(self.instantane(), before)
+
+    def test_different_and_under_the_minimum_shows_both(self):
+        self.assembled()
+        self.fragment("02-b.txt", "Bash(rm *b*)")
+        self.minimum(4)
+        code, output = self.program("--check")
+        self.assertEqual(code, 1, output)
+        self.assertIn("settings positions", output)
+        self.assertIn(UNDER_4, output)
+        for rule in ("Read(./a/**)", "Bash(cat *a*)", "Bash(rm *b*)", "Edit(./b)"):
+            self.assertNotIn(rule, output)
+
+    def test_no_minimum_set_leaves_the_check_as_before(self):
+        self.assembled()
+        for name, text in (("no file", None), ("empty object", "{}"), ("no key", '{"settings_assemble": {"guard_marks": ["08"]}}')):
+            with self.subTest(workshop=name):
+                if text is not None:
+                    self.workshop(text)
+                self.assertEqual(self.program("--check"), (0, IDENTICAL_4))
+
+    def test_a_badly_written_minimum_is_refused_and_nothing_is_written(self):
+        self.assembled()
+        values = {name: json.dumps({"settings_assemble": {"minimum_rules": value}})
+                  for name, value in (("zero", 0), ("negative", -1), ("text", "4"), ("true", True), ("decimal", 4.5))}
+        for name, text in {**values, "not JSON": "{not json"}.items():
+            with self.subTest(minimum=name):
+                self.workshop(text)
+                before = self.instantane()
+                code, output = self.program("--check")
+                self.assertEqual(code, 2, output)
+                self.assertTrue(output.startswith("settings_assemble : refused: "), output)
+                self.assertNotIn("Read(./a/**)", output)
+                self.assertEqual(self.instantane(), before)
+
+    def test_write_does_not_read_the_minimum(self):
+        self.deux_fragments()
+        self.minimum("4")
+        self.assertEqual(lancer("--write", "--root", str(self.racine))[0], 0)
+
+    def lay_tools(self, *names):
+        (self.racine / "tools").mkdir()
+        for name in names:
+            shutil.copyfile(RACINE / "tools" / name, self.racine / "tools" / name)
+
+    def test_a_missing_settings_reader_is_refused(self):
+        self.assembled()
+        self.minimum(4)
+        self.lay_tools("settings_assemble.py")
+        self.assertEqual(self.program("--check", tool=self.racine / "tools" / "settings_assemble.py"),
+                         (2, "settings_assemble : refused: tools/workshop_settings.py is missing\n"))
+
+    def full_pass(self):
+        """The test of the full pass, laid with the tools in the temporary tree and run there."""
+        self.lay_tools("settings_assemble.py", "workshop_settings.py")
+        suite = self.racine / "tests" / "settings_assemble"
+        suite.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).with_name("test_installed_settings.py"), suite / "test_installed_settings.py")
+        done = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests/settings_assemble",
+                               "-p", "test_installed_settings.py", "-v"],
+                              capture_output=True, text=True, encoding="utf-8", cwd=self.racine)
+        self.assertIn("Ran 1 test", done.stderr)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_full_pass_green_installation_runs_and_passes(self):
+        self.assembled()
+        self.minimum(4)
+        code, output = self.full_pass()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("skipped", output)
+
+    def test_full_pass_without_claude_folder_is_skipped_in_a_linked_worktree(self):
+        shutil.rmtree(self.racine / ".claude")
+        self.git_file("main.git/worktrees/copy", commondir=True)
+        code, output = self.full_pass()
+        self.assertEqual(code, 0, output)
+        self.assertIn("skipped 'new working copy (linked git worktree): .claude/ is not installed here'", output)
+
+    def assert_full_pass_fails_without_claude_folder(self):
+        code, output = self.full_pass()
+        self.assertEqual(code, 1, output)
+        self.assertIn("AssertionError: .claude/ is missing: only a new working copy (a linked git worktree) "
+                      "may skip this test", output)
+        self.assertNotIn("skipped", output)
+
+    def test_full_pass_without_claude_folder_fails_in_the_main_clone(self):
+        shutil.rmtree(self.racine / ".claude")
+        (self.racine / ".git").mkdir()
+        self.assert_full_pass_fails_without_claude_folder()
+
+    def test_full_pass_without_claude_folder_fails_in_a_clone_with_a_separate_git_dir(self):
+        shutil.rmtree(self.racine / ".claude")
+        self.git_file("separate.git")
+        self.assert_full_pass_fails_without_claude_folder()
+
+    def test_full_pass_without_claude_folder_fails_in_a_submodule(self):
+        shutil.rmtree(self.racine / ".claude")
+        self.git_file("main.git/modules/worktrees/sub")
+        self.assert_full_pass_fails_without_claude_folder()
+
+    def test_full_pass_without_claude_folder_fails_in_a_tree_without_git(self):
+        shutil.rmtree(self.racine / ".claude")
+        self.assert_full_pass_fails_without_claude_folder()
+
+    def test_full_pass_fails_when_the_fragments_were_removed(self):
+        self.assembled()
+        self.minimum(4)
+        shutil.rmtree(self.racine / ".claude" / "deny")
+        code, output = self.full_pass()
+        self.assertEqual(code, 1, output)
+        self.assertIn("settings_assemble : refused: unreadable ordered list", output)
+
+    def test_full_pass_fails_without_a_minimum(self):
+        self.assembled()
+        code, output = self.full_pass()
+        self.assertEqual(code, 1, output)
+        self.assertIn("settings_assemble.minimum_rules", output)
 
     def test_diff_court_en_positions_sans_texte_de_regle(self):
         self.deux_fragments()
@@ -412,6 +618,78 @@ class Refus(RacineTemporaire):
         sortie = io.StringIO()
         with contextlib.redirect_stderr(sortie):
             self.assertEqual(lancer("--check", "--write")[0], 2)
+
+
+class RealRepositoryTestsNeedClaudeFolder(RacineTemporaire):
+    """The DepotReel tests, laid with the tools in a temporary tree and run there."""
+
+    def depot_reel(self):
+        for folder, source, name in (("tools", RACINE / "tools", "settings_assemble.py"),
+                                     ("tools", RACINE / "tools", "workshop_settings.py"),
+                                     ("tests/settings_assemble", Path(__file__).parent, Path(__file__).name)):
+            (self.racine / folder).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name, self.racine / folder / name)
+        done = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests/settings_assemble",
+                               "-p", Path(__file__).name, "-k", "DepotReel", "-v"],
+                              capture_output=True, text=True, encoding="utf-8", cwd=self.racine)
+        self.assertIn("Ran 5 tests", done.stderr)
+        return done.returncode, done.stdout + done.stderr
+
+    def without_claude_folder(self):
+        shutil.rmtree(self.racine / ".claude")
+        return self.depot_reel()
+
+    def assert_all_five_fail(self):
+        code, output = self.without_claude_folder()
+        self.assertEqual(code, 1, output)
+        self.assertIn("FAILED (failures=5)", output)
+        self.assertEqual(output.count("AssertionError: .claude/ is missing: only a new working copy (a linked git worktree) "
+                                      "may skip these tests"), 5, output)
+        self.assertNotIn("skipped", output)
+
+    def test_in_a_linked_worktree_without_claude_folder_they_are_skipped_and_say_why(self):
+        self.git_file("main.git/worktrees/copy", commondir=True)
+        code, output = self.without_claude_folder()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("skipped 'new working copy (linked git worktree): .claude/ is not installed here'"),
+                         5, output)
+
+    def test_in_the_main_clone_without_claude_folder_they_fail(self):
+        (self.racine / ".git").mkdir()
+        self.assert_all_five_fail()
+
+    def test_in_a_clone_with_a_separate_git_dir_without_claude_folder_they_fail(self):
+        self.git_file("separate.git")
+        self.assert_all_five_fail()
+
+    def test_in_a_submodule_without_claude_folder_they_fail(self):
+        self.git_file("main.git/modules/worktrees/sub")
+        self.assert_all_five_fail()
+
+    def test_in_a_tree_without_git_and_without_claude_folder_they_fail(self):
+        self.assert_all_five_fail()
+
+    def test_with_a_complete_claude_folder_all_of_them_are_played(self):
+        self.fragment("01-a.txt", *(f"Bash(x{i})" for i in range(2001)))
+        self.ordre("01-a.txt")
+        self.assertEqual(lancer("--write", "--root", str(self.racine))[0], 0)
+        code, output = self.depot_reel()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("skipped", output)
+
+    def test_with_settings_but_no_ordered_list_they_stay_red(self):
+        (self.racine / ".claude" / "settings.json").write_text(json.dumps(BASE, indent=2) + "\n", encoding="utf-8")
+        code, output = self.depot_reel()
+        self.assertEqual(code, 1, output)
+        self.assertIn("unreadable ordered list", output)
+        self.assertNotIn("skipped", output)
+
+    def test_with_an_empty_claude_folder_they_stay_red(self):
+        shutil.rmtree(self.racine / ".claude")
+        (self.racine / ".claude").mkdir()
+        code, output = self.depot_reel()
+        self.assertEqual(code, 1, output)
+        self.assertNotIn("skipped", output)
 
 
 if __name__ == "__main__":

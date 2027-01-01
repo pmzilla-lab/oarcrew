@@ -247,7 +247,7 @@ class Lay(Case):
         del values["documents"]["audit_checks"]
         self.write_settings(values)
         lines = self.lay("documents")
-        self.assertEqual(len([l for l in lines if l.startswith("laid: ")]), 7, lines)
+        self.assertEqual(len([l for l in lines if l.startswith("laid: ")]), 8, lines)
         self.assertFalse(os.path.lexists(self.project / "docs/audit-checks.md"))
 
     def test_settings_on_an_empty_project(self):

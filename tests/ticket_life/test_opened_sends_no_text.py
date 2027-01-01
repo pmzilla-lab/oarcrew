@@ -1,4 +1,4 @@
-"""Ticket life (R-1064, point N2): the event "opened" changes the status of a ticket and sends no text.
+"""Ticket life (point N2): the event "opened" changes the status of a ticket and sends no text.
 
 Decision of the author, 2026-12-29: the call of "opened" by the script of the project that opens a worktree is accepted without a
 confirmation (that script is pre-approved by /start and /batch), only to change the status of the ticket, with no free text. Every other

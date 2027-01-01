@@ -1,0 +1,52 @@
+{
+  "names": [
+    "/absolute/path/to/names.txt"
+  ],
+  "labels": {
+    "file": "/absolute/path/to/teams.yaml",
+    "sections": [
+      "referential_teams",
+      "catalogue_teams"
+    ],
+    "generic_file": null,
+    "common_words": "/absolute/path/to/common-words.txt"
+  },
+  "identifiers": [
+    "/absolute/path/to/identifiers.txt",
+    {
+      "file": "/absolute/path/to/cases.yaml",
+      "key": "author"
+    }
+  ],
+  "workspace_paths": [
+    "/absolute/path/to/workspace"
+  ],
+  "secret_variables": [
+    {
+      "name": "EXAMPLE_DB_PASSWORD",
+      "suffix": true
+    }
+  ],
+  "identities": [
+    {
+      "name": "Example Author",
+      "email": "author@example.invalid"
+    },
+    {
+      "name_prefix": "Claude",
+      "email": "assistant@example.invalid"
+    }
+  ],
+  "public_identity": "none",
+  "tolerated_line": "none",
+  "remote_urls": [
+    "git@example.invalid:acme-demo/tool-dev.git"
+  ],
+  "forbidden_history": "none",
+  "other_hooks": "none",
+  "replay_url": "https://example.invalid/acme-demo/tool.git",
+  "state_file": "/absolute/path/to/state/state.json",
+  "result_file": "/absolute/path/to/state/replay.json",
+  "python": "/absolute/path/to/python3.15",
+  "git": "/usr/bin/git"
+}

@@ -90,6 +90,7 @@ OPTIONAL = {
     )},
     **{f"tools.{key}": "document" for key in ("queue_settings", "suite_list", "edition_rules", "added_guards")},
     "documents.audit_checks": "document",
+    "documents.step_medians": "document",
     **{f"tools.{key}": "program" for key in ("push_envelope", "test_database_envelope", "image_envelope")},
     "limits.reserved_commands": "commands",
     **{f"limits.{key}": "commands" for key in (
@@ -133,6 +134,7 @@ MODELS = (
     ("documents.front_checklist", "models/front-checklist.md", (), "documents"),
     ("documents.application_slices", "models/application-slices.md", (), "documents"),
     ("documents.audit_checks", "models/audit-checks.md", (), "documents"),
+    ("documents.step_medians", "models/step-medians.md", (), "documents"),
     ("CLAUDE.md", "models/project-instructions.md", (
         "Commands the user alone runs", "Closed and readable paths", "Confidentiality", "What goes back to the user",
         "Switchover"), "instructions"),

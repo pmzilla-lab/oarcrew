@@ -23,8 +23,11 @@ DOCUMENT_MODELS = {
     "documents.front_checklist": "models/front-checklist.md",
     "documents.application_slices": "models/application-slices.md",
     "documents.audit_checks": "models/audit-checks.md",
+    "documents.step_medians": "models/step-medians.md",
 }
 SETTINGS_MODEL = "models/workshop.json"
+# The settings of one tool, not asked for by a sheet.
+TOOL_SETTINGS_MODEL = "models/names-check.json"
 PROJECT_INSTRUCTIONS = "models/project-instructions.md"
 APPLICATION_INSTRUCTIONS = "models/application-instructions.md"
 
@@ -38,6 +41,7 @@ PATHS = {
     "documents.front_checklist": "docs/front-checklist.md",
     "documents.application_slices": "docs/slices.md",
     "documents.audit_checks": "docs/audit-checks.md",
+    "documents.step_medians": "docs/step-medians.md",
 }
 CLAUDE_TITLES = (
     "Commands the user alone runs", "Closed and readable paths", "Confidentiality", "What goes back to the user", "Switchover",

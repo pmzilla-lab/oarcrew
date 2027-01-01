@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): the commands write a ticket only through a closed list of events, read in the delivered files.
+"""Ticket life: the commands write a ticket only through a closed list of events, read in the delivered files.
 
 One test per scenario of the spec; the name of the test is the name of the scenario.
 

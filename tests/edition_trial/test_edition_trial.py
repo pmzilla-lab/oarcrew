@@ -1,4 +1,4 @@
-"""The edition trial (R-1184), one test or more per scenario of the spec; invented data, no network.
+"""The edition trial, one test or more per scenario of the spec; invented data, no network.
 
     python3.15 -I -B -m unittest discover -s tests/edition_trial -q
 """

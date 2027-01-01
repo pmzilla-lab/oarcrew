@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): the keys of the work, the end of a push and the green pass.
+"""Ticket life: the keys of the work, the end of a push and the green pass.
 
 One test per scenario of the spec; the name of the test is the name of the scenario. "Red pass" needs the suites of a push:
 it is in tests/after_push/test_ticket_life_push.py.

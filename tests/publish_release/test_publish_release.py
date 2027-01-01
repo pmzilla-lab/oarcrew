@@ -414,7 +414,9 @@ class Sending(Published):
         # the first push is the private label, the second the public commit with its tag
         self.hook("git", "push", "run", nth=2, argv=[REAL_GIT, "-C", str(self.public_remote), "update-ref", f"refs/tags/{TAG}", self.before])
         self.expect(self.publish(), 16, "sent, but the public reading fails")
-        self.assertEqual([call["public"] for call in self.calls("git", "push")], [False, True])
+        # (public copy, dry): the two dry pushes of the rehearsal, then the private label and the public push, each once
+        self.assertEqual([(call["public"], "--dry-run" in call["argv"]) for call in self.calls("git", "push")],
+                         [(False, True), (False, True), (False, False), (True, False)])
         self.assertEqual(self.git(self.public_remote, "rev-parse", "main^"), self.before)   # the public commit was sent
         self.assertEqual(self.git(self.public_remote, "rev-parse", TAG), self.before)
         kinds = [line.split("\t")[1] for line in (self.installed / "journal.tsv").read_text(encoding="utf-8").splitlines()
@@ -426,7 +428,7 @@ class Sending(Published):
         """A complete run gives the steps; a new world is then cut after each of them, and the command launched again."""
         self.expect(self.publish(), 0)
         steps, seen = [], {}
-        for call in self.calls():
+        for call in (call for call in self.calls() if not call["rehearsal"]):   # the cuts aim at the real steps
             key = (call["program"], call["command"])
             seen[key] = seen.get(key, 0) + 1
             if key[0] in ("build", "check") or key[1] in ("add", "commit", "tag", "push", "reset", "clean", "release create"):

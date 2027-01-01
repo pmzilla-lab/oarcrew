@@ -204,7 +204,7 @@ class Repo:
     def __init__(self, helper, folder, main_ref, key_prefix, changes_folder):
         self.helper, self.folder, self.main_ref, self.changes_folder = helper, folder, main_ref, changes_folder
         self.key_prefix = key_prefix
-        # "R-20000101-41" is not the key R-20000101.
+        # A key that goes on with "-" and digits is another key: it does not match.
         self.key_pattern = re.compile(rf"(?<![\w-]){re.escape(key_prefix)}\d+(?!\w|-\d)")
         letters = re.escape(re.sub(r"[^a-z0-9]", "", key_prefix.lower()))
         self.branch_pattern = re.compile(rf"(?<![a-z0-9]){letters}[-_]?(\d+)(?![a-z0-9])")

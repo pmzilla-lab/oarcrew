@@ -1,4 +1,4 @@
-"""The settings of the user's language and rhythm (R-1188): a wrong value or an unknown key is refused, on invented settings.
+"""The settings of the user's language and rhythm: a wrong value or an unknown key is refused, on invented settings.
 
     python3 -I -m unittest discover -s tests/install_sheets -p 'test_user_settings.py' -q
 """

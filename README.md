@@ -43,7 +43,7 @@ The full test suite runs separately, on the main branch. What it finds is fixed 
 
 ## What is in this repository
 
-The tools below, with their tests, and templates of the agents' definitions, of their commands and of 29 skills. The [working rules](docs/process/rules.md) are in this repository too; other skills are not.
+The tools below, with their tests, and templates of the agents' definitions, of their commands and of 30 skills. The [working rules](docs/process/rules.md) are in this repository too; other skills are not.
 
 | Here |
 |---|
@@ -51,6 +51,7 @@ The tools below, with their tests, and templates of the agents' definitions, of 
 | `push_workshop`: publishes one reviewed commit of the private workshop repository from a session (a public one is refused), never by force (`main`, installed version, tag, release page, local `main`), from a folder the owner installs; `workshop_key`, run by the owner, creates and checks its one write key (see [setup](docs/setup.md)) |
 | `run_suites`: runs the test suites a project declares in `workshop.json` (see [setup](docs/setup.md)); it trusts each command's exit code |
 | `install_version`: installs one fixed version of the workshop, never altered afterwards |
+| `release_answers`: keeps the totals of the yes/no answers users give on a release (see [setup](docs/setup.md#the-answers-on-a-release)) |
 | `publish_release`, `release_install`: record a proven pass and the reviews of one commit, play a dry run, then publish, from a frozen copy that the author lays (see the header of each file) |
 | `lab_paths`: tells a project's tools where its folders and local files are, from a settings file the project writes, in Python, bash and zsh (see [setup](docs/setup.md)) |
 | Settings reader: reads one value, or the list of declared suites, of a project's `workshop.json` (a Python module, no command of its own) |
@@ -67,7 +68,7 @@ The tools below, with their tests, and templates of the agents' definitions, of 
 | `pilot`: worktree status, freeze while a branch is being finished, handover notes and pending gestures; the project provides one module |
 | `composants`: inventory of a project's components and watch of published versions, installs nothing; the project provides one module |
 | `suite_search`: finds which test suites a change calls for and which heavy ones can be put off (a Python module, no command of its own); the project writes the entry that configures it |
-| Sheet templates (`agents/`, `commands/`, `skills/`, `docs/agents/`): 13 agents, 7 commands, 29 skills and the block the agents share; `install_sheets` fills them with a project's settings, into a new folder outside it, or checks the project against them; it also lays the models of the documents and settings they need (`models/`), never over an existing file (see [setup](docs/setup.md)) |
+| Sheet templates (`agents/`, `commands/`, `skills/`, `docs/agents/`): 13 agents, 7 commands, 30 skills and the block the agents share; `install_sheets` fills them with a project's settings, into a new folder outside it, or checks the project against them; it also lays the models of the documents and settings they need (`models/`), never over an existing file (see [setup](docs/setup.md)) |
 | `after_push`: after a successful push, tells each ticket what reached main and removes the worktree of the pushed branch when nothing is left in it (never forced, with an archive tag); lists merged worktrees; a body for a push step comes with it (see [setup](docs/setup.md)) |
 | `ticket_life`: the scripts move a ticket as the work goes (opening, validated specification, review, question to the user, push, green pass), through the project's own commands (see [setup](docs/setup.md)) |
 | `tickets_export`: writes every ticket of the project's tracker to one file, through the project's own commands, and checks it by counting; writes nothing to the tracker (see [setup](docs/setup.md)) |

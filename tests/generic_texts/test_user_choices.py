@@ -1,4 +1,4 @@
-"""The user's rhythm and language are settings with defaults, cited where a text depends on them (R-1188).
+"""The user's rhythm and language are settings with defaults, cited where a text depends on them.
 
     python3 -I -B -m unittest discover -s tests/generic_texts -q
 """

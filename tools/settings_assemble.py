@@ -29,9 +29,12 @@ tests/laid_copies/laid_files.tsv pour ce commit. Avec --root, le projet traité 
 dans sa liste, ou l'outil lancé depuis la version installée de ce commit (le dossier porte son nom, l'outil est en lecture seule). Sans workshop.version,
 pas de ligne ; --list ne l'écrit jamais, sa sortie est lue par des programmes. Le code de retour ne change jamais.
 
+Minimum (--check only): the key `settings_assemble.minimum_rules` of `workshop.json`, a whole number of 1 or more, with no default. When it is set
+and the assembly holds fewer rules, --check prints both numbers and exits with 1. A wrong value, an unreadable file or a missing reader is a refusal.
+
 Codes de sortie
 0 : identique, ou fichier écrit (--write).
-1 : différent (--check), avec le diff court.
+1 : différent (--check), avec le diff court, ou moins de règles que le minimum.
 2 : usage ou refus, rien n'est écrit.
 
 Refus (code 2, jamais d'écriture) : un fragment en double dans ORDRE, un nom d'ORDRE qui n'a pas la forme nn-sujet.txt, un fragment listé
@@ -70,6 +73,7 @@ MARQUE_GARDES = "gardes"
 LAID_COPIES = "tests/laid_copies/laid_files.tsv"  # one line per laid file: path, commit of the version, Git identifier
 SETTINGS_READER = Path(__file__).resolve().parent / "workshop_settings.py"
 SETTINGS_SECTION, SETTINGS_KEY = "settings_assemble", "guard_marks"
+MINIMUM_KEY = "minimum_rules"
 GUARD_MARK = re.compile(r"([0-9]{2})(?: (except|only) (\S(?:.*\S)?))?")
 JETON_CHEMIN = re.compile(r"[A-Za-z0-9_.~/-]+")
 EXTENSIONS_CHEMIN = (".sh", ".py", ".txt", ".yaml", ".yml", ".md", ".json", ".tsv", ".toml", ".conf")
@@ -83,13 +87,33 @@ class SettingsRefusal(Refus):
     """Le réglage des marques est absent ou faux (code 2, sur la sortie d'erreur)."""
 
 
-def load_guard_marks(root: Path) -> dict[str, tuple[str | None, str | None]]:
-    """{numéro de fragment : (forme, texte)} du réglage, forme valant None, « except » ou « only »."""
+def settings_reader():
+    """The module tools/workshop_settings.py, loaded from beside this file."""
     if not SETTINGS_READER.is_file():
         raise SettingsRefusal("tools/workshop_settings.py is missing")
     spec = importlib.util.spec_from_file_location("workshop_settings", SETTINGS_READER)
     reader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(reader)
+    return reader
+
+
+def load_minimum_rules(root: Path) -> int | None:
+    """The setting settings_assemble.minimum_rules, or None when there is no settings file or no such key."""
+    if not os.path.lexists(root / "workshop.json"):
+        return None
+    reader = settings_reader()
+    try:
+        minimum = reader.read_optional(root, SETTINGS_SECTION, MINIMUM_KEY, int, None)
+    except reader.SettingsError as error:
+        raise SettingsRefusal(str(error))
+    if minimum is not None and minimum < 1:
+        raise SettingsRefusal(f"{reader.NAME}: setting {SETTINGS_SECTION}.{MINIMUM_KEY}: a whole number of 1 or more is expected")
+    return minimum
+
+
+def load_guard_marks(root: Path) -> dict[str, tuple[str | None, str | None]]:
+    """{numéro de fragment : (forme, texte)} du réglage, forme valant None, « except » ou « only »."""
+    reader = settings_reader()
     unreadable = f"{reader.NAME} is unreadable"
     try:
         entries = reader.read(root, SETTINGS_SECTION, SETTINGS_KEY, list)
@@ -322,6 +346,22 @@ def version_line(project=None):
     return "settings_assemble : version NON PROUVÉE (outil hors de la version installée que nomme workshop.version, ou modifiable)"
 
 
+def comparer(chemin: Path, texte: str, regles: list[str], origines: list[tuple[str, int]]) -> int:
+    """--check: the assembly against the settings file, nothing written."""
+    try:
+        actuel = chemin.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        print(f"{PREFIXE}{CHEMIN_REGLAGES} missing or unreadable")
+        return 1
+    if actuel == texte:
+        print(f"{PREFIXE}identique ({len(regles)} règles deny)")
+        return 0
+    print(f"{PREFIXE}{CHEMIN_REGLAGES} differs from the assembly")
+    for ligne in diff_court(actuel, regles, origines):
+        print(f"  {ligne}")
+    return 1
+
+
 def principal(argv: list[str] | None = None) -> int:
     parseur = argparse.ArgumentParser(prog="settings_assemble.py", add_help=True)
     mode = parseur.add_mutually_exclusive_group()
@@ -361,6 +401,7 @@ def principal(argv: list[str] | None = None) -> int:
     if line:
         print(line)
     try:
+        minimum = None if options.write else load_minimum_rules(racine)
         texte, regles, origines = assembler(racine)
     except Refus as refus:
         print(f"{PREFIXE}refused: {refus}")
@@ -368,18 +409,11 @@ def principal(argv: list[str] | None = None) -> int:
     chemin = racine / CHEMIN_REGLAGES
     if options.write:
         return ecrire(chemin, texte, regles, origines, options.allow_fewer)
-    try:
-        actuel = chemin.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        print(f"{PREFIXE}{CHEMIN_REGLAGES} missing or unreadable")
+    code = comparer(chemin, texte, regles, origines)
+    if minimum is not None and len(regles) < minimum:
+        print(f"{PREFIXE}{len(regles)} deny rules, fewer than the minimum {minimum} ({SETTINGS_SECTION}.{MINIMUM_KEY})")
         return 1
-    if actuel == texte:
-        print(f"{PREFIXE}identique ({len(regles)} règles deny)")
-        return 0
-    print(f"{PREFIXE}{CHEMIN_REGLAGES} differs from the assembly")
-    for ligne in diff_court(actuel, regles, origines):
-        print(f"  {ligne}")
-    return 1
+    return code
 
 
 if __name__ == "__main__":

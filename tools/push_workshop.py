@@ -48,6 +48,7 @@ GUIDE, NOTES, VERSION_FILE, INSTALLER = "docs/setup.md", "docs/versions.md", "VE
 SUITE_SECTION = "## Test Oarcrew itself"
 SUITE_FOLDER = re.compile(r"(?<![\w./-])tests/[A-Za-z0-9_-]+")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+ENTRY = re.compile(r"## Version ([0-9]+\.[0-9]+\.[0-9]+)(?: \(.*)?\s*")   # a heading of the notes, with or without a date
 CLOCK = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 TEXT_SETTINGS = ("remote_url", "anonymous_url", "control_url", "workshop_repository", "reviews_folder", "masked_address",
                  "keychain_service", "suite_path", "copies_folder", "installed_versions")
@@ -325,11 +326,20 @@ def suites_to_run(laid, guide):
 def release_notes(text, number):
     """The entry of the version in the notes, up to the next one; None without an entry."""
     lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.startswith(f"## Version {number} (")), None)
+    start = next((i for i, line in enumerate(lines) if (entry := ENTRY.fullmatch(line)) and entry[1] == number), None)
     if start is None:
         return None
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return "\n".join(lines[start:end]).strip() + "\n"
+
+
+def newest_version(text):
+    """The number of the first version heading of the notes, written newest first; None without one, "" when it cannot be read."""
+    first = next((line for line in text.splitlines() if line.startswith("## Version ")), None)
+    if first is None:
+        return None
+    entry = ENTRY.fullmatch(first)
+    return entry[1] if entry else ""
 
 
 def in_quiet_hours(hours, now):
@@ -406,7 +416,7 @@ class Run:
         home = self.work / "suites-home"
         home.mkdir()
         environment = {"PATH": self.settings["suite_path"], "HOME": str(home), "TMPDIR": str(self.work), "LANG": "en_US.UTF-8",
-                       "PUSH_WORKSHOP_RUN": uuid.uuid4().hex}
+                       "PUSH_WORKSHOP_RUN": uuid.uuid4().hex, "RUN_SUITES_TRIGGER": "push"}
         output = self.work / "suites.txt"
         with open(output, "wb") as sink:
             child = subprocess.Popen(["/bin/bash", str(self.folder / "run_suites.sh")], cwd=copy, env=environment,
@@ -421,6 +431,10 @@ class Run:
         print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
         if code is None:
             raise Stop(95, "suites: time limit exceeded")
+        if code == 75:
+            raise Stop(95, "another run is going on, no suite was started")
+        if code == 2:
+            raise Stop(95, "suites incomplete: not everything was proven", "the lines above name it")
         if code != 0:
             raise Stop(95, "suite red or without a result", "the lines above name it")
 
@@ -717,9 +731,15 @@ class Run:
         if not VERSION.fullmatch(written):
             raise Stop(95, "VERSION of the commit is not x.y.z")
         self.number = written
-        notes = release_notes(self.committed(copy, commit, NOTES) or "", written)
-        if notes is None:
+        text = self.committed(copy, commit, NOTES) or ""
+        newest = newest_version(text)
+        if newest is None:
             raise Stop(95, f"docs/versions.md has no entry for the version {written}")
+        if not newest:
+            raise Stop(95, "the first version heading of docs/versions.md cannot be read")
+        if newest != written:
+            raise Stop(95, f"VERSION says {written}, the newest entry of docs/versions.md says {newest}")
+        notes = release_notes(text, written)
         missing = [name for name in self.settings.get("required_files", [])
                    if self.git(copy, "cat-file", "-e", f"{commit}:{name}").returncode != 0]
         if missing:

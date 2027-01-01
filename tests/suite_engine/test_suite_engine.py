@@ -20,8 +20,9 @@ ENGINE = base.ENGINE
 REFUSAL = "mini : engine not found or incomplete"
 FUNCTIONS = (
     "engine_refuse_setting", "engine_is_word", "engine_is_identifier", "engine_setting_usable", "engine_check_settings",
+    "record_call", "record_suite_open", "record_suite_close", "record_interruption", "record_pass_open", "record_pass_close",
     "descend_de_ce_lanceur", "observer_concurrence", "arreter_suites", "interrompre", "ligne", "garder_rouge", "horloge", "duree",
-    "duree_point", "noter_suite", "start_suite", "list_failures", "failed_tests_line", "show_suite", "serie_peut_partir",
+    "duree_point", "noter_suite", "duration_words", "say_running", "say_overrun", "start_suite", "list_failures", "failed_tests_line", "show_suite", "serie_peut_partir",
     "prepare_uv_environments", "prepare_overlap", "order_starts", "boucle_des_suites",
 )
 # The functions the fictitious launcher asks for after loading.

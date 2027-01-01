@@ -1,4 +1,4 @@
-"""The result file of a trial, read by the real `announce` of publish_release.py (R-1184, on the departure of R-1183)."""
+"""The result file of a trial, read by the real `announce` of publish_release.py (the edition trial, on the scheduled departure)."""
 import json
 import sys
 import unittest

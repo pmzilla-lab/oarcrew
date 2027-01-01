@@ -1,4 +1,4 @@
-"""The texts of the scheduled departure (R-1183): the rules, the sheets, the README and the guide give the same six conditions.
+"""The texts of the scheduled departure: the rules, the sheets, the README and the guide give the same six conditions.
 
     python3 -I -B -m unittest discover -s tests/install_sheets -q
 """

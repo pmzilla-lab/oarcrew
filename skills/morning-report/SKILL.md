@@ -1,6 +1,6 @@
 ---
 name: morning-report
-description: Single source of the measures and of the format of the report: one row per measure (Id, measure, source, threshold, action if out of threshold, status computed / read by hand / not measured), the order of the four sections and the six steps of Iris. Used by Iris to write the report.
+description: Single source of the measures and of the format of the report: one row per measure (Id, measure, source, threshold, action if out of threshold, status computed / read by hand / not measured), the order of the four sections and the seven steps of Iris. Used by Iris to write the report.
 ---
 
 # Report
@@ -24,9 +24,15 @@ Language: the report is written in the language of `user.language` (`workshop.js
 1. Call this skill.
 2. Run `{{tools.morning_summary}}`: it gives the measures marked `computed`.
 3. Complete by hand the measures marked `read by hand` (outputs, git log of `main`, git worktree list, traces of the sessions, register).
-4. Make a new export of the tickets (the export command of the project), then run `queue_check.py <project> --short` of the installed Oarcrew version (QUEUE-10). An export that fails or is not made again goes to section 2: the check is not run, and is never read as "no gap".
-5. Compare each measure to its threshold.
-6. Write the report, in the language of `user.language`, in the order of `## Format`.
+4. Make a new export of the tickets (the export command of the project), then run `queue_check.py <project> --short` of the installed Oarcrew version (QUEUE-10). An export that fails or is not made again goes to section 2: the check is not run, and is never read as "no gap". Then run `python3 -I <installed version>/tools/open_announcement.py <project>` (QUEUE-11).
+5. Make the test dashboard page: run `python3.15 -I -B <installed version>/tools/test_dashboard.py --records <records folder> --project <name>`, where the folder is `launcher.records` of `workshop.json` (absent: `test-runs` in `folders.workshop`) and the name is `launcher.project` (absent: the name of the main folder of the repository).
+   A project that keeps no record (`launcher.records` is `"none"`, or neither it nor `folders.workshop` is set): the command is not run and the report says nothing of it.
+   Code 0 with `dashboard: <path>`: give the full path of the page in section 4.
+   Code 0 with `no run recorded`: write nothing in the report.
+   A code other than 0: put the printed line in section 2 and do not give the path of the former page; the report is written all the same.
+   The user may run the same command at any time.
+6. Compare each measure to its threshold.
+7. Write the report, in the language of `user.language`, in the order of `## Format`.
 
 ## Format
 
@@ -111,6 +117,7 @@ Status: `computed` (by `{{tools.morning_summary}}`, with the JSON key), `read by
 | QUEUE-8 | Reviews of Argus avoided: blocking points lifted before a push (number, gravity) | none | none | none | read by hand |
 | QUEUE-9 | Workshop subjects taken during the workshop slot. Measured on the day before | W32 | at most 2 | deviation | read by hand |
 | QUEUE-10 | Gaps of the queue with no reason | the one line printed by `queue_check.py --short` (format and settings: `docs/queue.md` of Oarcrew) | no line | copy the line into section 3; nothing printed and code 0: the report says nothing of it, not even its Id; any other code than 0 with no line, and any code other than 0 or 1: the error goes to section 2 | read by hand |
+| QUEUE-11 | Publication announcement still open after its scheduled time | the one line printed by `open_announcement.py <project>` (setting `publication.laid_copy`; format: guide of Oarcrew, "The scheduled departure") | no line | copy the line into section 3; nothing printed and code 0: the report says nothing of it, not even its Id; code 1 with no line, and any code other than 0 or 1: the error goes to section 2 | read by hand |
 | ERR-1 | Errors seen twice or more since the day before: incident, count, control added or reason | none | none without a control | a control or a test, outside the push path | read by hand (`incidents` in the steps folder of the workshop, refusals since the previous report, those of the complete pass included, brouillons/nuit/themis-erreurs-repetees-*.md) |
 | PROC-1 | Deviations of the orchestrator per day, by type (refused command, badly kept queue, wrongly applied decision) | none | against the reference period | a rise: back to the previous model; a deviation seen twice: mechanical guard or line of the profile | read by hand |
 | PROC-2 | Agents out of their role, read from the traces; deviations noted (stash, roles, empty place) | none | none | a deviation seen twice: mechanical guard or tool removed from the sheet | read by hand |

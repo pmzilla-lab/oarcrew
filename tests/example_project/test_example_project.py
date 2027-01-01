@@ -19,7 +19,7 @@ from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parents[2]
 # Closed list: a new file of tools/ needs a step in this example before it is added here.
-TOOLS = ["after_push.py", "author_measures.py", "author_measures_messages.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delivery_lead_times.py", "edition_trial.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "third_party_skill_check.py", "ticket_life.py", "tickets_export.py", "workshop_key.py", "workshop_settings.py", "yaml_strict.py"]
+TOOLS = ["after_push.py", "author_measures.py", "author_measures_messages.py", "check_names.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delivery_lead_times.py", "edition_trial.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "file_times.py", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "open_announcement.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_answers.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "test_dashboard.py", "test_runs.py", "third_party_skill_check.py", "ticket_life.py", "tickets_export.py", "workshop_key.py", "workshop_settings.py", "yaml_strict.py"]
 LAUNCHER = "tests/suite_engine/fictitious_launcher.sh"
 # The folders of the workshop that install_sheets reads.
 SHEET_FOLDERS = ("agents", "commands", "skills", "docs/agents")
@@ -294,6 +294,44 @@ class ExampleProject(unittest.TestCase):
         before = snapshot(self.version)
         self.assertEqual(self.lines(self.install(), 0), [f"install_version : version déjà installée : {self.commit}"])
         self.assertEqual(snapshot(self.version), before)
+
+    def test_a_run_recorded_then_summed_up(self):
+        script = self.installed_tools() / "test_runs.py"
+        records = self.tmp / "records"
+
+        def runs(*args):
+            return self.lines(self.run_command(sys.executable, "-I", "-B", script, *args), 0)
+
+        said = runs("record", "--records", records, "--root", self.project, "--project", "bike-rental", "--launcher", "counter",
+                    "--pass", "p1", "--suite", "rental", "--result", "red", "--code", "1", "--seconds", "90")
+        self.assertEqual(said, ["recorded: 1"])
+        self.assertEqual(runs("summary", "--records", records), [
+            "lost: 1.5 minutes, 1 red suite run", "unknown cause: 1.5 minutes (100 %)", "by cause: unknown 1.5",
+            "by suite: rental 1.5", "unknown without a test summary: rental 1.5"])
+
+    def test_page_of_the_recorded_runs_written(self):
+        tools = self.installed_tools()
+        records = self.tmp / "records"
+        self.lines(self.run_command(sys.executable, "-I", "-B", tools / "test_runs.py", "record", "--records", records, "--root", self.project,
+                                    "--project", "bike-rental", "--launcher", "counter", "--pass", "p1", "--suite", "rental",
+                                    "--result", "red", "--code", "1", "--seconds", "90"), 0)
+        said = self.lines(self.run_command(sys.executable, "-I", "-B", tools / "test_dashboard.py", "--records", records,
+                                           "--project", "bike-rental"), 0)
+        page = records / "dashboard-bike-rental.html"
+        self.assertEqual(said, [f"dashboard: {page}"])
+        self.assertIn("rental", page.read_text(encoding="utf-8"))
+
+    def test_each_test_file_of_the_project_timed(self):
+        script = self.installed_tools() / "file_times.py"
+        self.add("tests/unit/test_bell.py",
+                 "import unittest\n\n\nclass Bell(unittest.TestCase):\n    def test_rings(self):\n        pass\n")
+        times = self.tmp / "file-times.tsv"
+        done = self.run_command(sys.executable, "-I", "-B", script, "discover", "-s", "tests/unit",
+                                extra={"TEST_RECORDER_OUT": str(times)})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        found = [line.split("\t") for line in times.read_text(encoding="utf-8").splitlines()]
+        [measured] = [fields for fields in found if fields[0] == "tests/unit/test_bell.py"]
+        self.assertEqual([measured[1], measured[3]], ["1", "ok"])
 
     def test_settings_read_then_absent(self):
         tools = self.installed_tools()
@@ -595,6 +633,10 @@ class ExampleProject(unittest.TestCase):
         self.assertEqual(checked(0, "## Spring\nR-1\nR-2\n"), ["queue_check: 2 entries, no gap"])
         self.assertEqual(checked(1, "## Spring\nR-2\nR-1\n"), ["placed before its dependency: R-2 needs R-1"])
 
+    def test_no_announcement_line_for_a_project_that_names_no_laid_copy(self):
+        result = self.run_command(sys.executable, "-I", self.installed_tools() / "open_announcement.py", self.project)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
     def fake_path(self):
         for name, text in FAKES.items():
             path = self.tmp / "bin" / name
@@ -876,6 +918,22 @@ class ExampleProject(unittest.TestCase):
         self.lines(publication("dry-run"), 12)
         self.assertEqual(git("tag", "-l"), [])
 
+    def test_answers_on_a_release_added_then_shown(self):
+        script = self.installed_tools() / "release_answers.py"
+        # A full path outside the home folder, which the example keeps empty.
+        folder = self.tmp / "bike-lab"
+        folder.mkdir()
+        self.add("workshop.json", json.dumps({"folders": {"workshop": str(folder)}}))
+
+        def answers(*words):
+            return self.lines(self.run_command(sys.executable, "-I", "-B", script, self.project, "v1.0.0", *words), 0)
+
+        said = ["v1.0.0: 1 answer; used it 1, changed a decision 0, would miss it 1"]
+        self.assertEqual(answers("yes", "no", "yes"), said)
+        self.assertEqual(answers(), said)
+        self.assertEqual(json.loads((folder / "release-answers.json").read_text(encoding="utf-8")),
+                         {"v1.0.0": {"answers": 1, "used": 1, "decision": 0, "miss": 1}})
+
     def test_edition_trial_green_then_a_demo_that_stops_halfway(self):
         script = self.installed_tools() / "edition_trial.py"
         edition, result = self.tmp / "edition", self.tmp / "trial.json"
@@ -919,6 +977,44 @@ class ExampleProject(unittest.TestCase):
         [line] = self.lines(result, 0)
         self.assertEqual(json.loads(line), {"pricing": ["path named by its tests"]})
         self.assertEqual(result.stderr.splitlines(), ['pick : learnt link ignored: the suite "ghost" does not exist (app/pricing.py)'])
+
+    def test_names_check_laid_then_a_count_and_a_listed_name_refused(self):
+        """Laid from the workshop's repository into the project's hooks, outside a session; the name and the addresses are invented."""
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        identity = ("-c", "user.name=Bike Rental", "-c", "user.email=rental@example.invalid")
+        for args in (("init", "--quiet", "-b", "main"), ("add", "--all"), ("commit", "--quiet", "-m", "bikes")):
+            self.lines(self.run_command("git", *identity, *args), 0)
+        [base] = self.lines(self.run_command("git", "rev-parse", "HEAD"), 0)
+        (outside / "names.txt").write_text("Zephyrine Quillfeather\n", encoding="utf-8")
+        settings = dict.fromkeys(("labels", "identifiers", "workspace_paths", "secret_variables", "public_identity", "tolerated_line",
+                                  "forbidden_history", "other_hooks"), "none")
+        settings.update({
+            "names": [str(outside / "names.txt")], "identities": [{"name": "Bike Rental", "email": "rental@example.invalid"}],
+            "remote_urls": ["ssh://bike.invalid/rental.git"], "replay_url": "ssh://bike.invalid/rental.git",
+            "state_file": str(outside / "state.json"), "result_file": str(outside / "result.json"),
+            "python": sys.executable, "git": shutil.which("git"),
+        })
+        (outside / "names-check.json").write_text(json.dumps(settings), encoding="utf-8")
+        laid = self.tmp / "laid"
+
+        done = self.run_command(sys.executable, "-I", "-B", self.workshop / "tools" / "check_names.py", "lay", laid,
+                                "--commit", self.commit, "--settings", outside / "names-check.json", "--base", base)
+        self.assertEqual(self.lines(done, 0)[-1], f"check-names: laid in {laid}")
+        self.assertTrue((self.project / ".git" / "hooks" / "pre-push").is_file())
+
+        counted = self.run_command(sys.executable, "-I", "-B", laid / "check_names.py", "count")
+        self.assertEqual(self.lines(counted, 0), [])
+        self.assertIn("check-names: names list: recorded before: none, now: 1", counted.stderr.splitlines())
+
+        def check(text):
+            return subprocess.run([sys.executable, "-I", "-B", str(laid / "check_names.py"), "text"], input=text, cwd=self.project,
+                                  env=self.environment, capture_output=True, encoding="utf-8", timeout=120)
+
+        self.lines(check("the blue bike is back\n"), 0)
+        found = check("lent to Zephyrine Quillfeather\n")
+        self.lines(found, 1)
+        self.assertNotIn("Quillfeather", found.stdout + found.stderr)
 
 
 if __name__ == "__main__":

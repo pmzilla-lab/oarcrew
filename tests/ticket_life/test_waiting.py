@@ -1,4 +1,4 @@
-"""Ticket life (R-1064): questions, gestures of the user, their answer or withdrawal.
+"""Ticket life: questions, gestures of the user, their answer or withdrawal.
 
 One test per scenario of the spec; the name of the test is the name of the scenario. The three scenarios of a gesture left or
 reserved at a push are in tests/after_push/test_ticket_life_push.py.

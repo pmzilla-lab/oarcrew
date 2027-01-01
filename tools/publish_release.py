@@ -44,9 +44,10 @@ from pathlib import Path
 
 USAGE = "publish_release: usage: publish_release.py record|note|dry-run|publish|announce|stop|depart|trigger (see the file header)"
 DEPARTURES, DELAY_HOURS = "departures.jsonl", 12
-NETWORK_SECONDS = 120   # limit of a git call that uses the network, for depart only: nobody watches it
+NETWORK_SECONDS = 120   # limit of a git call that uses the network, for depart and trigger: nobody watches them
 TICKET_SECONDS = 120
 LAST_PASS = "refs/ticket-life/last-green-pass"   # written by ticket_life.py
+CLOSING_HEADING = "## Was it useful?"   # closes the release notes (sheet of Calliope)
 STATUSES = {"delivered": "Delivered", "dropped": "Dropped"}
 TRIGGER_LOCK = "trigger.lock"   # in the records folder: the laid folder holds nothing its fingerprint does not list
 NOT_ANNOUNCED_YET = ("ready", "not_ready")   # the messages that give no earliest departure
@@ -140,6 +141,11 @@ def _trigger(value):
     return _shape(**fields)(value)
 
 
+def _inside(value):
+    """A path relative to the root of the edition, without '..'."""
+    return _text(value) and not os.path.isabs(value) and ".." not in value.split("/")
+
+
 def _departure_fault(value):
     """The name of what is wrong in the block departure, None when it is right."""
     tell = _shape(command=_holds("file"), time_limit=_limit)
@@ -160,10 +166,13 @@ def parse_settings(text):
         raise Refusal(4, "unreadable settings") from None
     if not isinstance(settings, dict):
         raise Refusal(4, "unreadable settings")
-    wrong = sorted((set(settings) ^ set(_SCHEMA)) - {"departure"}) or sorted(k for k, test in _SCHEMA.items() if not test(settings[k]))
+    wrong = sorted((set(settings) ^ set(_SCHEMA)) - {"departure", "version_file"}) \
+        or sorted(k for k, test in _SCHEMA.items() if not test(settings[k]))
     fault = _departure_fault(settings["departure"]) if "departure" in settings else None
     if fault:
         wrong.append(fault)
+    if "version_file" in settings and not _inside(settings["version_file"]):
+        wrong.append("version_file")
     if wrong:
         raise Refusal(4, "missing, unknown or wrong setting: " + ", ".join(wrong))
     return settings
@@ -195,8 +204,16 @@ def run(command, limit=None, identity=None):
     try:
         out, err = process.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):   # the leader ended: macOS refuses a group of ended processes only
+            pass
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:   # a process that left the group keeps the output open: it is given up
+            process.stdout.close()
+            process.stderr.close()
+            process.wait()
         return None, "", ""
     return process.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
@@ -242,8 +259,15 @@ def red_check(message):
     return re.match(r"check .*: red( \(|$)", message) is not None
 
 
+def version_gap(message):
+    """A refusal of the version file of the edition (setting version_file)."""
+    return message.startswith("version file missing or unreadable: ") \
+        or re.fullmatch(r".+ says .*, the release is \S+", message, re.DOTALL) is not None
+
+
 def red_gap(gap):
-    return gap.startswith(("defect ", "pass:", "e2e:", "Mac replay:", "private folder")) or gap.endswith("on the record")
+    return gap.startswith(("defect ", "pass:", "e2e:", "Mac replay:", "private folder")) or gap.endswith("on the record") \
+        or version_gap(gap)
 
 
 def review_fault(data, commit):
@@ -394,12 +418,13 @@ class Release:
         self.records = Path(settings["records_folder"])
         self.registry = Path(settings["registry"])
         self.copy, self.repo = settings["public_copy"], settings["repository"]
-        self.network, self.public = None, False   # set by depart
+        self.network, self.public = None, False   # set by depart and trigger
 
     # --- git and journal ---
 
     def git(self, folder, *args, identity=None):
-        limit = self.network if args[0] in ("push", "ls-remote") else None
+        command = next(word for word in args if not word.startswith("-"))   # git's own options may come first
+        limit = self.network if command in ("push", "ls-remote") else None
         return run([self.settings["programs"]["git"], "-C", str(folder), *args], limit, identity)
 
     def out(self, folder, *args, identity=None):
@@ -598,6 +623,9 @@ class Release:
 
     def edition_faults(self, folder, files, record, body, tag):
         """(code, messages) of everything that refuses a rebuilt edition and the published texts, in the order of the sending."""
+        fault = self.version_fault(folder, tag)
+        if fault:   # first: it names the cause of an edition that also differs from the record
+            yield 13, [fault]
         if record and fingerprint(files) != record["edition"]["sha256"]:
             yield 12, ["edition differs from the record"]
         for name in self.private(files):
@@ -605,6 +633,17 @@ class Release:
         failures = self.failures(folder) + (self.text_failures(body, tag) if body is not None else [])
         if failures:
             yield 13, failures
+
+    def version_fault(self, folder, tag):
+        """Why the version file of the edition does not hold the number of the tag; None when it does or none is set."""
+        name = self.settings.get("version_file")
+        if name is None or tag is None:   # without a tag, the release file is already told as the gap
+            return None
+        try:
+            written = (Path(folder) / name).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return f"version file missing or unreadable: {name}"
+        return None if written == tag.removeprefix("v") else f"{name} says {written}, the release is {tag}"
 
     def text_failures(self, body, tag):
         check = self.settings["text_check"]
@@ -842,12 +881,15 @@ class Release:
         return value if _shape(name=_text, email=_text)(value) else None
 
     def body(self, notes, record):
-        """The notes, the visible reserves added under the known limits."""
+        """The notes, the visible reserves added under the known limits, before the closing questions."""
         added = ["- " + " ".join(r["text"].split()) for r in (record or {}).get("reserves", []) if r["visible"]]
         if not added:
             return notes
         heading, lines = self.settings["known_limits_heading"], notes.rstrip("\n").split("\n")
         if heading not in lines:
+            if CLOSING_HEADING in lines:
+                end = lines.index(CLOSING_HEADING)
+                return "\n".join(lines[:end] + [heading, ""] + added + [""] + lines[end:]) + "\n"
             return "\n".join(lines + ["", heading, ""] + added) + "\n"
         start = lines.index(heading) + 1
         end = next((i for i in range(start, len(lines)) if lines[i].startswith(("# ", "## "))), len(lines))
@@ -1062,6 +1104,8 @@ class Release:
         gaps, unknown, commit, *_ = self.examine()
         for item in unknown:
             print(f"not verified: {item}")
+        if "version_file" not in self.settings:
+            print("version file not checked: version_file is not set")
         print("not verified: what the remote repositories and GitHub only judge on reception (server rules, release creation)")
         if gaps or unknown:
             gaps = gaps or [f"{item} not verified" for item in unknown]
@@ -1194,7 +1238,7 @@ class Release:
         if code == 12:
             kind = "difference"
         else:
-            kind = "red" if any(red_check(m) or m.startswith("private folder") for m in messages) else "open"
+            kind = "red" if any(red_check(m) or version_gap(m) or m.startswith("private folder") for m in messages) else "open"
         return Refusal(code, "; ".join(messages), kind)
 
     def send(self, commit, record, tag, notes_path, notes_hash, body, intent, still=None):
@@ -1205,12 +1249,18 @@ class Release:
             files = edition_files(folder)
             for code, messages in self.edition_faults(folder, files, record, body, tag):
                 raise self.fault(code, messages)
-            # the world moved during the build: look again before the first write
-            around, unknown = self.surroundings(tag, commit, intent, None)
-            around += [f"{item} not verified" for item in unknown]
-            if around:
-                published = any(item.startswith("number already published") for item in around)
-                raise Refusal(78, "not publishable after the build: " + "; ".join(around), "difference" if published else "open")
+            self.look_again(tag, commit, intent)   # the world moved during the build
+            unknown = []
+            stopped, failed = self.rehearse(folder, files, commit, tag, notes_path, notes_hash, intent, [], unknown)
+            # the last look, after the rehearsal: what was added meanwhile is refused, never erased
+            self.look_again(tag, commit, intent)
+            if stopped:   # a refusal of the preparation keeps its code and message
+                raise stopped
+            # nothing leaves unless every pre-push guard is proven to have played
+            if unknown:
+                raise Refusal(78, "not publishable: " + "; ".join(f"{item} not verified" for item in unknown))
+            if failed:   # a dry push refused or failed: the code and words of the real step
+                raise Refusal(15, failed[0])
             if intent:
                 self.undo(intent)
             base = self.out(self.copy, "rev-parse", "HEAD")
@@ -1248,6 +1298,14 @@ class Release:
             raise Refusal(15, "sending refused by the public repository: nothing is public")
         return public
 
+    def look_again(self, tag, commit, intent):
+        """Refuse the sending when the surroundings no longer allow it: read before any write."""
+        around, unknown = self.surroundings(tag, commit, intent, None)
+        around += [f"{item} not verified" for item in unknown]
+        if around:
+            published = any(item.startswith("number already published") for item in around)
+            raise Refusal(78, "not publishable after the build: " + "; ".join(around), "difference" if published else "open")
+
     def assemble(self, folder, files, commit, tag, notes_path, notes_hash, still, held, stamp=None):
         """Everything between the build and the push, for the sending and the dry run alike."""
         public = self.prepare(folder, files, commit, tag, held, stamp)
@@ -1257,11 +1315,12 @@ class Release:
         return (public, *self.verified(public, folder, files, commit, tag, held))
 
     def rehearse(self, folder, files, commit, tag, notes_path, notes_hash, intent, gaps, unknown, timed=True):
-        """assemble() and both pushes, dry, on throwaway copies of the public copy and of the private repository."""
+        """assemble() and both pushes, dry, on throwaway copies of the public copy and of the private repository.
+        (the refusal that stopped it or None, the dry pushes that failed) besides what gaps and unknown list."""
         what, guard = "preparation of the public commit", "pre-push guard and push rights"
         if not self.identity() or not (Path(self.copy) / ".git").is_dir():
             unknown.extend((what, guard))
-            return
+            return None, []
 
         def still(one):
             try:
@@ -1271,12 +1330,13 @@ class Release:
                     gaps.append(str(refusal))
         with tempfile.TemporaryDirectory() as scratch:
             stage = Release(self.home, self.settings)
+            stage.network = self.network
             stage.copy, stage.repo = str(Path(scratch).resolve() / "copy"), str(Path(scratch).resolve() / "repository")
             try:
                 shutil.copytree(self.copy, stage.copy, symlinks=True)
                 if stage.out(stage.copy, "rev-parse", "--show-toplevel") != stage.copy:
                     unknown.extend((what, guard))   # a copy that works elsewhere: never write through it
-                    return
+                    return None, []
                 stage.out(self.repo, "clone", "--quiet", "--bare", "--shared", self.repo, stage.repo)
                 self.lend_settings(stage)
                 held = self.private_tags(tag)[0]
@@ -1292,10 +1352,12 @@ class Release:
                 if label and "local" not in held and (not intent or "local" in leaving):   # as undo()
                     stage.out(stage.repo, "tag", "-d", tag)
                 labels = stage.assemble(folder, files, commit, tag, notes_path, notes_hash, still, held)
-                self.dry_send(stage, *labels, tag, intent, gaps, unknown)
+                return None, self.dry_send(stage, *labels, tag, intent, gaps, unknown)
             except (Refusal, OSError) as problem:
-                gaps.append(str(problem) if isinstance(problem, Refusal) else f"{what} impossible")
+                refused = problem if isinstance(problem, Refusal) else None
+                gaps.append(str(refused) if refused else f"{what} impossible")
                 unknown.append(guard)
+                return refused, []
 
     def lend_settings(self, stage):
         """Give the throwaway clone what the private repository acts by: its configuration, hooks and remote branches."""
@@ -1309,23 +1371,33 @@ class Release:
         stage.out(stage.repo, "fetch", "--quiet", self.repo, "+refs/remotes/*:refs/remotes/*")
 
     def dry_send(self, stage, public, public_label, private_label, tag, intent, gaps, unknown):
-        """The pushes of send() with --dry-run: the pre-push guards and the rights play, nothing is sent."""
-        ref, private = f"refs/tags/{tag}", self.settings["private_remote"]
+        """The pushes of send() with --dry-run: the pre-push guards and the rights play, nothing is sent.
+        Returns, for each push that failed, what the real step says of it, in the order of send()."""
+        ref, private, failed = f"refs/tags/{tag}", self.settings["private_remote"], []
         if private_label:   # none when the private remote already holds the tag
             found = self.remote(self.repo, private, ref)
             if found is None or (found and not intent):
                 unknown.append("pre-push guard of the private repository")
             else:
                 force = "+" if found else ""   # publish first removes the label its interrupted sending left
-                if self.git(self.repo, f"--git-dir={stage.repo}", f"--work-tree={self.repo}", "push", "--dry-run", private,
-                            f"{force}{private_label}:{ref}")[0] != 0:
-                    gaps.append("git push failed")
+                code = self.git(self.repo, f"--git-dir={stage.repo}", f"--work-tree={self.repo}", "push", "--dry-run", private,
+                                f"{force}{private_label}:{ref}")[0]
+                if code is None and self.network:   # stopped at its limit: an obstacle that passes, not a gap
+                    unknown.append("pre-push guard of the private repository")
+                elif code != 0:
+                    failed.append("git push failed")
         state = self.public_state(tag)
         if not state or state[1]:
             unknown.append("pre-push guard of the public repository")
-        elif stage.git(stage.copy, "push", "--dry-run", "--atomic", "origin",
-                       f"{public}:refs/heads/{self.settings['public_branch']}", f"{public_label}:{ref}")[0] != 0:
-            gaps.append("sending refused by the public repository: nothing is public")
+        else:
+            code = stage.git(stage.copy, "push", "--dry-run", "--atomic", "origin",
+                             f"{public}:refs/heads/{self.settings['public_branch']}", f"{public_label}:{ref}")[0]
+            if code is None and stage.network:
+                unknown.append("pre-push guard of the public repository")
+            elif code != 0:
+                failed.append("sending refused by the public repository: nothing is public")
+        gaps += failed
+        return failed
 
     def prepare(self, folder, files, commit, tag, held, stamp=None):
         """The public commit and both labels, identity checked. held: the private tag already stands, it is not made again."""
@@ -1964,6 +2036,7 @@ class Release:
         """Prepare then announce a complete release. It never sends."""
         if "trigger" not in self.departure():
             raise Refusal(4, "the automatic start is not set (no departure.trigger in the settings)")
+        self.network = NETWORK_SECONDS
         self.records.mkdir(parents=True, exist_ok=True)
         with open(self.records / TRIGGER_LOCK, "a", encoding="utf-8") as handle:
             try:

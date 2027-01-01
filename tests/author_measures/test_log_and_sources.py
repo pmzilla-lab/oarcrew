@@ -138,13 +138,14 @@ class Sources(Bench):
 
     def test_git_fails_during_the_catch_up(self):
         self.merge_of_the_night()
+        (self.steps / "launches.tsv").write_text(f"{DAY.isoformat()}T12:00:00+0000\tlay-sheets\treserved\treal\t0\n", encoding="utf-8")
         done = self.bilan(path=self.git_that_fails("--diff-filter=A", 1))
         lines = done.stdout.splitlines()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertNotIn("Traceback", done.stderr)
         self.assertEqual(lines[0], "Fusions depuis la veille d'hier : 1 (automatiques 0, de l'auteur 1)")
         self.assertIn("Délai spec → production sur 14 jours : inconnu", lines)
-        self.assertEqual(lines[-1], "Scripts lancés par l'auteur : non mesuré", lines)
+        self.assertEqual(lines[-1], "Scripts lancés par l'auteur : 1 (réservés 1, copies figées et réglages 0, autres 0), essais à blanc 0 à part", lines)
 
     def test_automatic_report_without_the_right_to_read_it(self):
         self.merge_of_the_night()

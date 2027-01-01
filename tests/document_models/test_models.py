@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_case import (  # noqa: E402
-    APPLICATION_INSTRUCTIONS, CLAUDE_TITLES, DOCUMENT_MODELS, PROJECT_INSTRUCTIONS, SETTINGS_MODEL, WORKSHOP, Case,
+    APPLICATION_INSTRUCTIONS, CLAUDE_TITLES, DOCUMENT_MODELS, PROJECT_INSTRUCTIONS, SETTINGS_MODEL, TOOL_SETTINGS_MODEL, WORKSHOP, Case,
 )
 
 sys.dont_write_bytecode = True
@@ -21,7 +21,7 @@ RULES = "docs/process/rules.md"
 ORCHESTRATION = "docs/process/orchestration.md"
 # Every Markdown model that a project adapts: all of them but the process rules.
 ADAPTED = sorted({*DOCUMENT_MODELS.values(), PROJECT_INSTRUCTIONS, APPLICATION_INSTRUCTIONS} - {RULES})
-ALL_MODEL_FILES = sorted(p for p in (*ADAPTED, SETTINGS_MODEL) if p.startswith("models/"))
+ALL_MODEL_FILES = sorted(p for p in (*ADAPTED, SETTINGS_MODEL, TOOL_SETTINGS_MODEL) if p.startswith("models/"))
 
 
 def without_fences(text):
@@ -214,10 +214,10 @@ class EveryCitedSection(Case):
 
 
 class OneModelPerDocument(Case):
-    def test_the_eight_requested_documents_each_have_one_model(self):
+    def test_the_nine_requested_documents_each_have_one_model(self):
         requested = requested_documents({**install_sheets.SETTINGS, **install_sheets.OPTIONAL})
         self.assertEqual(sorted(requested), sorted(DOCUMENT_MODELS))
-        self.assertEqual(len(DOCUMENT_MODELS), 8)
+        self.assertEqual(len(DOCUMENT_MODELS), 9)
         for relative in DOCUMENT_MODELS.values():
             self.model_bytes(relative)
 
@@ -312,6 +312,15 @@ class TrueAsDelivered(Case):
         self.assertEqual(len(table), 2, table)
         self.assertRegex(table[1], r"^\|[\s:|-]+\|$")
         self.assertIn("No feature is listed yet.", text)
+
+    def test_the_step_medians_tables_have_no_row(self):
+        text = self.model_text("models/step-medians.md")
+        table = [line.strip() for line in without_fences(text) if line.strip().startswith("|")]
+        # Two tables, each a header and its separator: a measure copied into the model would pass for the project's own.
+        self.assertEqual(len(table), 4, table)
+        for separator in (table[1], table[3]):
+            self.assertRegex(separator, r"^\|[\s:|-]+\|$")
+        self.assertIn("No measure yet", text)
 
     def test_the_front_checklist_has_its_eight_checks(self):
         text = flat(self.model_text("models/front-checklist.md"))

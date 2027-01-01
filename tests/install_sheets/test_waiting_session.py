@@ -1,4 +1,4 @@
-"""A waiting session takes the next subject (R-1187): line 11 of rule C1 and rows QUEUE-4 and QUEUE-5 of the morning report.
+"""A waiting session takes the next subject: line 11 of rule C1 and rows QUEUE-4 and QUEUE-5 of the morning report.
 
     python3 -I -m unittest discover -s tests/install_sheets -q
 """

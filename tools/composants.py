@@ -50,6 +50,10 @@ run uv run tools/composants.py check » (fichier absent) ou « Component state u
 La logique est dans `resume_etat` (l'état et le jour rendent un dictionnaire) ; l'impression ne fait que la mettre en forme.
 Remplace : la relecture à la main du fichier d'état. Retrait : avec la veille des composants.
 
+Compose files: the optional setting COMPOSE_FILES of the project module (tuple of paths relative to the root, without `..` nor duplicate) replaces
+docker-compose.yml wherever it is named above. Each listed file is read with its own noted version and digest; one that is missing or
+unreadable is named: `inventory` ends with code 1, `check` with code 2 before any request.
+
 Variables d'environnement, où <P> est VARIABLES_PREFIX : <P>DAY (jour hebdomadaire, lundi par défaut), <P>STALE_WEEKS (3 par défaut),
 <P>TIMEOUT (secondes, 5 par défaut ; une valeur invalide vaut le défaut), TODAY_VARIABLE (AAAA-MM-JJ, tests), et pour les tests les adresses de
 base <P>PYPI, <P>NPM, <P>HOMEBREW, <P>GITHUB, <P>DOCKER_HUB, <P>OLLAMA_REGISTRY, <P>OLLAMA_LOCAL, <P>NODE.
@@ -118,6 +122,15 @@ PROJECT_NAMES = {
 }
 
 
+def _relative_paths(value) -> bool:
+    return (_texts(value) and bool(value) and len(set(value)) == len(value)
+            and not any(Path(p).is_absolute() or ".." in Path(p).parts for p in value))
+
+
+# Names the project module may leave out, checked the same way when it holds them.
+OPTIONAL_NAMES = {"COMPOSE_FILES": _relative_paths}
+
+
 def _stop_on_project(sentence: str):
     print(f"composants: {sentence}", file=sys.stderr)
     raise SystemExit(2)
@@ -143,6 +156,9 @@ def load_project():
             _stop_on_project(refused + f"{name} is missing")
         if not right(getattr(module, name)):
             _stop_on_project(refused + f"{name} is not as expected")
+    for name, right in OPTIONAL_NAMES.items():
+        if hasattr(module, name) and not right(getattr(module, name)):
+            _stop_on_project(refused + f"{name} is not as expected")
     return module
 
 
@@ -151,6 +167,9 @@ PROJECT = load_project()
 INVENTORY = PROJECT.INVENTORY
 GUIDE = PROJECT.GUIDE
 COMPOSE = "docker-compose.yml"
+COMPOSE_LISTED = hasattr(PROJECT, "COMPOSE_FILES")    # without the setting, COMPOSE alone, ignored when absent
+# One entry per file: the first spelling of a file listed twice ("x.yml", "./x.yml") is kept.
+COMPOSE_FILES = tuple({Path(p).as_posix(): p for p in reversed(getattr(PROJECT, "COMPOSE_FILES", (COMPOSE,)))}.values())[::-1]
 PYTHON_VERSION = ".python-version"
 NODE_VERSION_FILE = PROJECT.NODE_VERSION_FILE         # Node du projet, une version exacte
 NODE_COMPONENT = PROJECT.NODE_COMPONENT
@@ -191,7 +210,7 @@ MOTIF_PIN = re.compile(r"^==\d+\.\d+\.\d+$")   # pin : version exacte d'un paque
 OBLIGATOIRES = ("name", "kind", "pinned_in", "upstream", "procedure")
 GENRES = ("python-package", "python-runtime", "node-runtime", "npm-package", "npm-runtime", "tool", "docker-image", "ollama-model",
           "bmad-module")
-LIEUX = ("lock files", ".python-version", NODE_VERSION_FILE, NPM_PACKAGE, NPM_LOCK, "docker-compose.yml", LIEU_BMOD, LIEU_MODULE_YAML, LIEU_ENTETE_BMAD,
+LIEUX = ("lock files", ".python-version", NODE_VERSION_FILE, NPM_PACKAGE, NPM_LOCK, *COMPOSE_FILES, LIEU_BMOD, LIEU_MODULE_YAML, LIEU_ENTETE_BMAD,
          "library tool constant", "sorting configuration", LIEU_CI, "not pinned")
 CANAUX = ("Homebrew formula", "Homebrew cask", "official installer", "npm registry", "Xcode Command Line Tools", "fnm")
 SOURCES = ("PyPI", "uv Python list", "npm registry", "Homebrew API", "GitHub releases", "Docker Hub tags", "Ollama registry",
@@ -422,9 +441,23 @@ def controle_npm(racine: Path) -> list[str]:
     return lignes
 
 
-def images_compose(racine: Path) -> list[tuple[str, str | None]]:
+def unreadable_compose(racine: Path) -> list[str]:
+    """Listed compose files that are missing or unreadable; none without the setting."""
+    return [path for path in COMPOSE_FILES if COMPOSE_LISTED and lire(racine, path) is None]
+
+
+def misplaced_images(racine: Path, composants) -> list[tuple[str, str]]:
+    """[(image, listed file)] where the component's pinned_in file is readable and does not declare it; none without the setting."""
+    if not COMPOSE_LISTED:
+        return []
+    non_lus = unreadable_compose(racine)
+    return [(c.name, c.pinned_in) for c in composants if c.pinned_in in COMPOSE_FILES and c.pinned_in not in non_lus
+            and c.name not in {nom for nom, _ in images_compose(racine, c.pinned_in)}]
+
+
+def images_compose(racine: Path, fichier: str) -> list[tuple[str, str | None]]:
     """[(image sans étiquette, étiquette ou None)] des lignes `image:` du fichier compose."""
-    texte = lire(racine, COMPOSE) or ""
+    texte = lire(racine, fichier) or ""
     images = []
     for m in re.finditer(r"^\s*image:\s*[\"']?([^\s\"'#]+)", texte, re.M):
         reference = m.group(1).split("@")[0]
@@ -435,9 +468,9 @@ def images_compose(racine: Path) -> list[tuple[str, str | None]]:
     return images
 
 
-def empreinte_notee(racine: Path) -> tuple[list[str], str | None]:
-    """(étiquettes des lignes « Version <étiquette>, … », empreinte sha256 de la ligne « Digest … ») des commentaires du compose."""
-    texte = lire(racine, COMPOSE) or ""
+def empreinte_notee(racine: Path, fichier: str) -> tuple[list[str], str | None]:
+    """(étiquettes des lignes « Version <étiquette>, … », empreinte sha256 de la ligne « Digest … ») des commentaires du fichier compose."""
+    texte = lire(racine, fichier) or ""
     etiquettes = re.findall(r"^#\s*Version\s+([^\s,]+)", texte, re.M)
     digest = re.search(r"^#\s*Digest\b.*?(sha256:[0-9a-f]{64})\b", texte, re.M)
     return etiquettes, digest.group(1) if digest else None
@@ -600,8 +633,9 @@ def sources_utilisees(racine: Path) -> dict[str, tuple[str, str]]:
         ajouter(NOM_NPM, "npm-runtime", NPM_PACKAGE)
         for nom, _, fichier in dependances_npm(racine):
             ajouter(nom, "npm-package", fichier)
-    for nom, _ in images_compose(racine):
-        ajouter(nom, "docker-image", COMPOSE)
+    for fichier in COMPOSE_FILES:
+        for nom, _ in images_compose(racine, fichier):
+            ajouter(nom, "docker-image", fichier)
     if modele := library_model(racine):
         ajouter(separer_modele(modele)[0], "ollama-model", LIBRARY_MODEL[0])
     if modele := sorting_model(racine):
@@ -746,8 +780,8 @@ class Resolveur:
             return str(engines["npm"]) if isinstance(engines, dict) and engines.get("npm") else None
         if c.pinned_in == NPM_LOCK:
             return (verrou_npm_versions(self.racine)[0] or {}).get(c.name)
-        if c.pinned_in == "docker-compose.yml":
-            return next((etiquette for nom, etiquette in images_compose(self.racine) if nom == c.name), None)
+        if c.pinned_in in COMPOSE_FILES:
+            return next((etiquette for nom, etiquette in images_compose(self.racine, c.pinned_in) if nom == c.name), None)
         if c.pinned_in in (LIEU_BMOD, LIEU_MODULE_YAML):
             module = modules_bmad(self.racine).get(c.name)
             return module[0] if module else None
@@ -792,12 +826,17 @@ def differences(racine: Path, composants: list[Composant]) -> list[str]:
     lignes = [f"Component to add to the inventory: {nom} (declared in {source})"
               for nom, (_, source) in sorted(utilises.items()) if nom not in listes]
     tolerer = private_tool_missing(racine)
+    non_lus = unreadable_compose(racine)
     for c in composants:
-        if c.name in utilises:
+        if c.name in utilises or c.pinned_in in non_lus:
             continue
         if tolerer and c.kind == "python-package":
             continue          # un outil privé absent peut le déclarer (édition publique)
         lignes.append(f"Component to remove from the inventory: {c.name}")
+    # an image declared nowhere is already reported as to remove
+    lignes += [f"Image not found in its pinned_in file: {nom} ({fichier})"
+               for nom, fichier in misplaced_images(racine, composants) if nom in utilises]
+    lignes += controle_tags(racine)
     lignes += controle_image(racine)
     lignes += controle_ci(racine)
     lignes += controle_node_image(racine)[0]
@@ -852,18 +891,31 @@ def controle_ci(racine: Path) -> list[str]:
     return sortie
 
 
+def controle_tags(racine: Path) -> list[str]:
+    """One image with different tags in two compose files."""
+    places: dict[str, dict[str, str]] = {}
+    for fichier in COMPOSE_FILES:
+        for nom, etiquette in images_compose(racine, fichier):
+            if etiquette:
+                places.setdefault(nom, {}).setdefault(fichier, etiquette)
+    return [f"Image with different tags: {nom} ({', '.join(f'{tag} in {fichier}' for fichier, tag in tags.items())})"
+            for nom, tags in places.items() if len(set(tags.values())) > 1]
+
+
 def controle_image(racine: Path) -> list[str]:
     """L'étiquette de chaque image et l'empreinte notée en commentaire vont ensemble ; aucun registre interrogé."""
     phrase = "Image digest to update together with the tag"
-    etiquettes, digest = empreinte_notee(racine)
     lignes = []
-    for nom, etiquette in images_compose(racine):
-        if not etiquette or etiquette == "latest":
-            lignes.append(f"{phrase}: {nom} (tag missing or latest)")
-        elif digest is None:
-            lignes.append(f"{phrase}: {nom} (digest missing)")
-        elif etiquette not in etiquettes:
-            lignes.append(f"{phrase}: {nom} (digest noted for another tag)")
+    for fichier in COMPOSE_FILES:
+        etiquettes, digest = empreinte_notee(racine, fichier)
+        lieu = f" in {fichier}" if COMPOSE_LISTED else ""
+        for nom, etiquette in images_compose(racine, fichier):
+            if not etiquette or etiquette == "latest":
+                lignes.append(f"{phrase}: {nom} (tag missing or latest){lieu}")
+            elif digest is None:
+                lignes.append(f"{phrase}: {nom} (digest missing){lieu}")
+            elif etiquette not in etiquettes:
+                lignes.append(f"{phrase}: {nom} (digest noted for another tag){lieu}")
     return lignes
 
 
@@ -1372,7 +1424,8 @@ def verifier_composant(c: Composant, racine: Path, resolveur: Resolveur, lecteur
         elif c.kind == "docker-image":
             etiquettes = etiquettes_docker(lecteur, c.name)
             r.nouveautes = classer("docker", utilisee, [(e, False) for e in etiquettes])
-            notee = empreinte_notee(racine)[1]
+            fichier = c.pinned_in if c.pinned_in in COMPOSE_FILES else None if COMPOSE_LISTED else COMPOSE
+            notee = empreinte_notee(racine, fichier)[1] if fichier else None
             publiee = empreinte_docker(lecteur, c.name, utilisee)
             if notee and publiee and publiee != notee:
                 r.nouveautes.append(Nouveaute("republished", f"{utilisee}@{notee.removeprefix('sha256:')[:12]}",
@@ -1426,6 +1479,11 @@ def commande_check(racine: Path, si_due: bool, seulement: str | None, option_del
     if problemes:
         print(f"{impossible}: invalid inventory")
         return 2
+    if non_lus := unreadable_compose(racine):
+        for fichier in non_lus:
+            print(f"Compose file missing or unreadable: {fichier}")
+        print(f"{impossible}: compose file missing or unreadable")
+        return 2
     if seulement and seulement not in {c.name for c in composants}:
         print(f"Component unknown to the inventory: {seulement}", file=sys.stderr)
         return 2
@@ -1473,6 +1531,8 @@ def commande_check(racine: Path, si_due: bool, seulement: str | None, option_del
     for nom, s in sorted(scripts.items()):
         if s.get("to_update"):
             print(f"Python dependencies: {nom}, {s['to_update']} package(s) to update")
+    for nom, fichier in misplaced_images(racine, [r.composant for r in resultats]):
+        print(f"Image not found in its pinned_in file: {nom} ({fichier})")
     for r in incomplets:
         print(f"{r.composant.name}: source unreachable ({r.incomplet})")
     if incomplets:
@@ -1622,6 +1682,10 @@ def commande_inventory(racine: Path, verifier: bool) -> int:
     if invalide:
         print(invalide)
         problemes = problemes + [invalide]
+    for fichier in unreadable_compose(racine):
+        absent = f"Compose file missing or unreadable: {fichier}"
+        print(absent)
+        problemes = problemes + [absent]
     if not (racine / GUIDE).exists():
         absent = f"Installation guide missing, procedures not checked: {GUIDE}"
         print(absent, file=sys.stderr)

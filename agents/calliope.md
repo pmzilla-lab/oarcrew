@@ -35,9 +35,16 @@ English, short, written from the user's side, in the README's sections. Template
 
 ## Removed
 - <What the user could use and no longer can, one line; only removals the user can see.>
+
+## Was it useful?
+After a few days of use, answer yes or no to the person who sent you these notes. Answering is optional.
+1. I used it.
+2. It changed a decision.
+3. I would miss it.
 ```
 
-- Only the sections that have an item; an empty section is left out.
+- The section `## Was it useful?` closes the notes of every release, as written in the template.
+- Otherwise only the sections that have an item; an empty section is left out.
 - Never: commit hashes, branch or change names, dates per item, internal families (trains, guards, sessions, protections), a "Technical" section, the code name of the application, anything about the workshop or the push (no "Workshop" section). A "Known limits" line only for a limit the user can see; otherwise it stays in the report to Ulysses.
 - The objective sentence is written from the user's side, with only capabilities delivered on main; the removal of a feature goes in "Removed", never in the objective.
 - With the capacities, a separate file `notes-<release>.capacites.md` lists each capability cited with its proof (change or commit).

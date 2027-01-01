@@ -21,7 +21,8 @@
 #   ENGINE_SKIP_LINE          motif grep d'une ligne de saut
 #   ENGINE_NAMED_FAILURE      motif sed du début d'un refus nommé d'une suite npm, sans « / »
 # Contrôlée ensuite : RETRAIT, liste (tableau) des variables de la base retirées aux suites ; posée par le lanceur, vide admise.
-# Contrôlé en dernier : TACHES, nombre de suites à la fois, en chiffres, au moins 1 (il entre dans des calculs et dans la boucle).
+# Contrôlé ensuite : TACHES, nombre de suites à la fois, en chiffres, au moins 1 (il entre dans des calculs et dans la boucle).
+# Checked last: SU_KEEP_OUTPUT, when set, is a list (array) whose values are 0, 1 or empty.
 #
 # Une suite qui n'a lancé aucun test est rouge, même sortie en code 0 : en Python le nombre de la ligne « Ran », en shell et npm la somme des
 # deux groupes de ENGINE_COUNT_LINE. Sa ligne le dit quand le compte est lisible et vaut 0.
@@ -30,6 +31,20 @@
 # 10 s, the suite runs as "python -m tools.file_times discover" from the project root, with RUN_ALL_FILE_TIMES_OUT set; its lines "file, tests,
 # seconds, ok|fail" (tabs) are appended after the run identifier and the suite name to RUN_ALL_FILE_DURATIONS (default: file_durations.tsv beside
 # DUREES_FICHIER; nothing when DUREES_FICHIER is empty). A recorder that fails after a good probe leaves the suite red. Its duties: docs/setup.md.
+#
+# Record of the runs: a launcher that sets the array ENGINE_RECORD (the command "test_runs.py record" with --records, --root, --project,
+# --launcher and --pass) gets one row per suite; it calls record_pass_open before the suites and record_pass_close after them, then reads
+# ENGINE_ROWS_LOST. A launcher that sets no such array records nothing. No call ever changes a verdict, an output or an exit code.
+#
+# Time limit of a suite: SU_DELAI[i] when the launcher sets it, DELAI otherwise. A launcher that offers a recorder of test files sets
+# ENGINE_MEASURED=1: the recorder's result of suite i is $RUN/measured.i, and the line of a suite without one ends with "measured per suite".
+#
+# Output not kept: with SU_KEEP_OUTPUT[i]=0 (unset, empty or 1: kept), no text of the output of suite i is shown, handed to the skip report, added
+# to the failures or the red outputs, or copied by the record: its result and counts only. $RUN holds it until the launcher removes it.
+#
+# Running suite: with ENGINE_SHOW_RUNNING=1, each start is said with the usual duration SU_USUAL[i] (seconds, or unset), and a suite that
+# passes ENGINE_OVERRUN_FACTOR times it, and it plus 5 s, is said once; no suite is stopped for that. With ENGINE_CLOSE_LOCK=1 the suites
+# do not inherit the launcher's descriptor 9 (its lock).
 #
 # Variables partagées avec le lanceur, sous leurs noms actuels : RACINE, NB, SU_NOM, SU_GENRE, SU_CHEMIN, SU_INTERP, SU_ABSENT, SU_SERIE, SU_CHEV,
 # SU_SANS, TACHES, DELAI, DEPS, BAVARD, RETRAIT, PHASE_SUITES, RUN, RUNNING, WRAP, les durées (DUREES_*), les échecs et les sorties rouges
@@ -93,10 +108,95 @@ engine_check_settings() {
   case $TACHES in ''|*[!0123456789]*|??????????*) engine_refuse_setting invalid TACHES ;; esac
   TACHES=$((10#$TACHES))   # base ten: "08" is eight
   [ "$TACHES" -ge 1 ] || engine_refuse_setting invalid TACHES
+  # A value that is not understood must not keep a sensitive output; a plain variable would set the first suite only.
+  local kept
+  case $(declare -p SU_KEEP_OUTPUT 2>/dev/null) in
+    '') ;;
+    'declare -a'*)
+      for kept in ${SU_KEEP_OUTPUT[@]+"${SU_KEEP_OUTPUT[@]}"}; do
+        case $kept in ''|0|1) ;; *) engine_refuse_setting invalid SU_KEEP_OUTPUT ;; esac
+      done ;;
+    *) engine_refuse_setting invalid SU_KEEP_OUTPUT ;;
+  esac
+}
+
+# One call of the record; ENGINE_RECORDED is then the number it gave. Fails when nothing was written.
+record_call() {   # arguments of "record"
+  local line
+  line=$("${ENGINE_RECORD[@]}" "$@" 2>/dev/null </dev/null) || return 1
+  case $line in "recorded: "*) ENGINE_RECORDED=${line#recorded: } ;; *) return 1 ;; esac
+}
+
+record_suite_open() {   # index
+  RECORD_RUN[$1]=""
+  ! record_call --suite="${SU_NOM[$1]}" --open --pid=$$ --limit="${SU_DELAI[$1]:-$DELAI}" --parallel="$TACHES" || RECORD_RUN[$1]=$ENGINE_RECORDED
+  RECORD_START[$1]=$(horloge)
+}
+
+# The end of a suite shown: its times from fin.<i>, its whole output. Without an opened row, this call writes it.
+record_suite_close() {   # index red(0 or 1)
+  local i=$1 result=green code=0 timed_out=0 start_ms=0 end_ms=0 output_file="$RUN/sortie.$1" extra
+  [ "$2" -eq 0 ] || result=red
+  if [ "${SU_ABSENT[$i]}" = 1 ]; then   # nothing could run
+    code=1; start_ms=$(horloge); end_ms=$start_ms; output_file="$RUN/absent.$i"
+    printf '0 green, 0 red\n' > "$output_file"
+  else
+    read -r code timed_out start_ms end_ms < "$RUN/fin.$i"
+  fi
+  [ "$timed_out" -eq 0 ] || result=timeout
+  extra=(--suite="${SU_NOM[$i]}" --result="$result" --code="$code" --started="$((start_ms / 1000))"
+         --seconds="$(duree_point $((end_ms > start_ms ? end_ms - start_ms : 0)))" --limit="${SU_DELAI[$i]:-$DELAI}" --parallel="$TACHES" --output="$output_file")
+  # Test files measured by the launcher's recorder, or else by the engine's; output counted only when it is not kept.
+  local times="$RUN/measured.$i"; [ -f "$times" ] || times="$RUN/file_times.$i"
+  [ ! -f "$times" ] || extra+=(--file-times="$times")
+  [ "${SU_KEEP_OUTPUT[$i]:-1}" != 0 ] || extra+=(--counts-only)
+  [ -z "${RECORD_RUN[$i]:-}" ] || extra+=(--run="${RECORD_RUN[$i]}")
+  [ ! -s "$RUN/silent.$i" ] || extra+=(--silent="$(cat "$RUN/silent.$i")")
+  # A call stopped by the signal that is waiting (Ctrl-C reaches the whole group) is made once more.
+  record_call "${extra[@]}" || { [ -n "${ENGINE_PENDING:-}" ] && record_call "${extra[@]}"; } || ENGINE_ROWS_LOST=$((ENGINE_ROWS_LOST + 1))
+}
+
+# The suites stopped by a signal, then the pass. A row left open reads as interrupted once this process is gone.
+record_interruption() {   # end of the suites, in ms; indexes of the suites finished and not yet shown
+  local k=0 i extra times
+  while [ "$k" -lt "${#RUNNING[@]}" ]; do
+    i=${RUNNING[$k]}
+    k=$((k + 1))
+    case " $2 " in *" $i "*) continue ;; esac   # finished: recorded with its verdict
+    extra=(--suite="${SU_NOM[$i]}" --result=interrupted --seconds="$(duree_point $(($1 - RECORD_START[i])))" --output="$RUN/sortie.$i")
+    times="$RUN/measured.$i"; [ -f "$times" ] || times="$RUN/file_times.$i"
+    [ ! -f "$times" ] || extra+=(--file-times="$times")
+    [ "${SU_KEEP_OUTPUT[$i]:-1}" != 0 ] || extra+=(--counts-only)
+    [ -z "${RECORD_RUN[$i]:-}" ] || extra+=(--run="${RECORD_RUN[$i]}")
+    record_call "${extra[@]}" || ENGINE_ROWS_LOST=$((ENGINE_ROWS_LOST + 1))
+  done
+  # A finished suite keeps its verdict, worked out as when it is shown, in a subshell: nothing is printed, nor added to a file of the launcher.
+  for i in $2; do
+    (
+      DUREES_FICHIER=""; DUREES_SUITES_FICHIER=""; ECHECS_FICHIER=""; PHASE_SUITES=""; ENGINE_ROWS_LOST=0
+      red_before=$echecs
+      show_suite "$i" >/dev/null 2>&1
+      record_suite_close "$i" $((echecs - red_before))
+      [ "$ENGINE_ROWS_LOST" -eq 0 ]
+    ) || ENGINE_ROWS_LOST=$((ENGINE_ROWS_LOST + 1))
+  done
+  record_pass_close interrupted
+}
+
+record_pass_open() {   # further arguments of "record"
+  RECORD_BEGAN=$(horloge)
+  record_call --open --pid=$$ "$@" || true   # a lost opening loses nothing: the next call creates the row
+}
+
+record_pass_close() {   # result
+  record_call --result="$1" --seconds="$(duree_point $(($(horloge) - RECORD_BEGAN)))" --not-recorded="$ENGINE_ROWS_LOST" \
+    || ENGINE_ROWS_LOST=$((ENGINE_ROWS_LOST + 1))
 }
 
 prepare_overlap() {
 engine_check_settings
+ENGINE_RECORDING=0; ENGINE_ROWS_LOST=0; ENGINE_CLOSING=0; ENGINE_PENDING=""; RECORD_RUN=(); RECORD_START=(); RECORD_BEGAN=""
+case $(declare -p ENGINE_RECORD 2>/dev/null) in 'declare -a'*) ENGINE_RECORDING=1 ;; esac
 i=0; while [ "$i" -lt "$NB" ]; do
   if [ "${SU_SERIE[$i]}" = 1 ] && [ "$(mode_serie "${SU_NOM[$i]}" "${SU_GENRE[$i]}")" = chevauche ]; then SU_CHEV+=(1); else SU_CHEV+=(0); fi
   if sans_chevauchement "${SU_NOM[$i]}" "${SU_GENRE[$i]}"; then SU_SANS+=(1); else SU_SANS+=(0); fi
@@ -218,6 +318,7 @@ arreter_suites() {
     i=${RUNNING[$k]}
     pid=$(cat "$RUN/pid.$i" 2>/dev/null); watchdog=$(cat "$RUN/garde.$i" 2>/dev/null)
     [ -n "$watchdog" ] && kill -TERM -- "-$watchdog" >/dev/null 2>&1
+    [ ! -s "$RUN/over.$i" ] || kill -TERM -- "-$(cat "$RUN/over.$i")" >/dev/null 2>&1
     kill -TERM "${WRAP[$i]}" >/dev/null 2>&1
     [ -n "$pid" ] && kill -TERM -- "-$pid" >/dev/null 2>&1
     k=$((k + 1))
@@ -234,8 +335,21 @@ arreter_suites() {
   done
 }
 interrompre() {   # signal : arrêt des suites, nettoyage, sortie par le signal reçu (comme un lanceur interrompu d'avant)
+  # A shown suite is being recorded: the signal waits for the end of it, or the suite would be recorded twice.
+  [ "${ENGINE_CLOSING:-0}" != 1 ] || { ENGINE_PENDING=$1; return 0; }
   trap '' INT TERM
+  local stopped_ms="" finished=""
+  # Read before the stop: a suite stopped here has not finished.
+  if [ "${ENGINE_RECORDING:-0}" = 1 ]; then
+    stopped_ms=$(horloge)
+    local i=${shown:-0}
+    while [ "$i" -lt "$NB" ]; do
+      [ ! -f "$RUN/fin.$i" ] || finished="$finished $i"
+      i=$((i + 1))
+    done
+  fi
   arreter_suites
+  [ -z "$stopped_ms" ] || record_interruption "$stopped_ms" "$finished"
   # Un lancement complet interrompu écrit sa ligne de journal (verdict « interrompu ») ; une panne du journal n'y change rien.
   if [ "$GENRE" = complet ] && [ -n "$DEBUT_TOTAL" ]; then ecrire_journal interrompu "$(duree_point $(( $(horloge) - DEBUT_TOTAL )))"; fi
   rm -rf "$RUN"
@@ -244,7 +358,7 @@ interrompre() {   # signal : arrêt des suites, nettoyage, sortie par le signal 
   kill -s "$1" $$
 }
 
-ligne() { printf "%-22s %5s tests · %s\n" "$1" "$2" "$3"; }
+ligne() { printf "%-22s %5s tests · %s%s\n" "$1" "$2" "$3" "${SUITE_NOTE:-}"; }
 
 garder_rouge() {   # étiquette verdict sortie
   [ -n "$ROUGES_DIR" ] || return 0
@@ -284,6 +398,23 @@ noter_suite() { # nom étiquette type verdict temps-unittest : liste des plus le
     >> "$DUREES_FICHIER" 2>/dev/null || DUREES_PANNE="cannot write"
 }
 
+duration_words() {   # whole seconds
+  if [ "$1" -lt 60 ]; then echo "$1 s"; else echo "$(($1 / 60)) min $(($1 % 60)) s"; fi
+}
+say_running() {   # index
+  local usual=unknown
+  [ -z "${SU_USUAL[$1]:-}" ] || usual=$(duration_words "${SU_USUAL[$1]}")
+  echo "$ENGINE_LABEL: running $(($1 + 1))/$NB: ${SU_NOM[$1]}, since $(date +%H:%M:%S), usual duration $usual"
+}
+say_overrun() {   # index start_ms: waits until the suite is over its usual duration, then says it once
+  local i=$1 after silent
+  after=$(LC_ALL=C awk -v u="${SU_USUAL[$i]}" -v f="${ENGINE_OVERRUN_FACTOR:-1.5}" 'BEGIN { a = u * f; b = u + 5; printf "%.1f", (a > b ? a : b) }')
+  sleep "$after"
+  # The age of the output tells a slow suite from a hung one.
+  silent=$(perl -e 'my @s = stat $ARGV[0] or exit 1; my $d = time - $s[9]; print $d > 0 ? $d : 0' "$RUN/sortie.$i") || silent=unknown
+  echo "$ENGINE_LABEL: over its usual duration: ${SU_NOM[$i]}, $(duration_words $((($(horloge) - $2) / 1000))) elapsed, usual $(duration_words "${SU_USUAL[$i]}"), limit ${SU_DELAI[$i]:-$DELAI} s, last output $silent s ago"
+}
+
 # Lance la suite d'indice $1 en arrière-plan : un processus relais qui met la suite dans son propre groupe de processus (set -m ; pas de
 # commande timeout sur le bash 3.2 de macOS) avec un chien de garde : TERM sur le groupe à l'échéance, puis KILL après 2 s. Le relais
 # écrit fin.<i> (code, délai dépassé, horloge de début, horloge de fin) quand plus aucun processus de la suite ne reste.
@@ -291,7 +422,8 @@ start_suite() {
   local i=$1
   mkdir "$RUN/tmp.$i"
   (
-    local start_ms end_ms pid watchdog code timed_out=0 timeout_flag="$RUN/delai.$i"
+    [ "${ENGINE_CLOSE_LOCK:-0}" != 1 ] || exec 9>&-
+    local over="" start_ms end_ms pid watchdog code timed_out=0 timeout_flag="$RUN/delai.$i"
     start_ms=$(horloge)
     # Per-file durations: no RUN_ALL_FILE_* variable of the caller reaches a suite (this subshell only; show_suite still reads them).
     unset ${!RUN_ALL_FILE_@}
@@ -345,15 +477,25 @@ start_suite() {
     # Au délai, avant l'arrêt : une ligne par processus encore vivant du groupe (5 au plus), ajoutée à la sortie de la suite. Diagnostic
     # seulement, aucun refus ; il nomme le programme, jamais les arguments, ils peuvent porter un secret. Pas de pile native : elle noierait la sortie
     # de la suite que le détail d'échec doit encore montrer.
-    ( sleep "$DELAI"; : >"$timeout_flag"
+    ( sleep "${SU_DELAI[$i]:-$DELAI}"; : >"$timeout_flag"
+      [ ! -f "$RUN/measured.$i" ] || printf 'stopped\t%s\n' "$(duree_point "$(horloge)")" >>"$RUN/measured.$i"
+      # Silence before the timeout: read from the last write, before the lines added below.
+      [ "${ENGINE_RECORDING:-0}" != 1 ] || perl -e 'my @s = stat $ARGV[0] or exit 1; my $d = time - $s[9]; print $d > 0 ? $d : 0' \
+        "$RUN/sortie.$i" >"$RUN/silent.$i" 2>/dev/null
       { alive=$(pgrep -g "$pid" 2>/dev/null | head -5)
         [ -n "$alive" ] && ps -o pid=,ppid=,stat=,etime=,ucomm= -p "$(printf '%s' "$alive" | tr '\n' ',')" 2>/dev/null | sed "s/^/$ENGINE_LABEL: alive at the timeout: /"
       } >>"$RUN/sortie.$i" 2>/dev/null
       kill -TERM -- "-$pid"; sleep 2; kill -KILL -- "-$pid" ) >/dev/null 2>&1 &
     watchdog=$!
     printf '%s' "$watchdog" > "$RUN/garde.$i"
+    if [ "${ENGINE_SHOW_RUNNING:-0}" = 1 ] && [ -n "${SU_USUAL[$i]:-}" ]; then
+      say_overrun "$i" "$start_ms" 2>/dev/null &
+      over=$!
+      printf '%s' "$over" > "$RUN/over.$i"
+    fi
     set +m
     { wait "$pid"; code=$?; } 2>/dev/null
+    [ -z "$over" ] || { kill -TERM -- "-$over"; wait "$over"; } 2>/dev/null
     if [ -f "$timeout_flag" ]; then
       timed_out=1
       { wait "$watchdog"; } 2>/dev/null   # le chien de garde finit son KILL : plus aucun processus de la suite
@@ -446,21 +588,29 @@ show_suite() {
     return
   fi
   [ "$kind" != npm ] || npm_lancees=$((npm_lancees + 1))
+  local SUITE_NOTE=""
+  if [ "${ENGINE_MEASURED:-0}" = 1 ] && ! LC_ALL=C awk -F'\t' 'NF == 4 { found = 1 } END { exit !found }' "$RUN/measured.$i" 2>/dev/null; then
+    SUITE_NOTE=" · measured per suite"
+  fi
   read -r code timed_out start_ms end_ms < "$RUN/fin.$i"
   MS=$(( end_ms - start_ms )); [ "$MS" -ge 0 ] || MS=0; DURATION_TEXT=$(duree "$MS")
   output=$(cat "$RUN/sortie.$i")
+  # "output" is read for the verdict and the counts; "said" is what may be repeated of it.
+  local hidden=0 said=$output
+  [ "${SU_KEEP_OUTPUT[$i]:-1}" != 0 ] || { hidden=1; said=""; }
   # Per-file durations, before any verdict so that a suite cut at its time limit keeps them. No durations file, nothing written; a failure changes nothing.
   if [ -n "$DUREES_FICHIER" ] && [ -s "$RUN/file_times.$i" ]; then
     local per_file=${RUN_ALL_FILE_DURATIONS:-$(dirname "$DUREES_FICHIER")/file_durations.tsv}
     ( umask 077; mkdir -p "$(dirname "$per_file")" &&
       PREFIX="$IDENTIFIANT"$'\t'"$name" LC_ALL=C awk -F'\t' 'NF == 4 { print ENVIRON["PREFIX"] "\t" $0 }' "$RUN/file_times.$i" >> "$per_file" ) 2>/dev/null || true
   fi
-  [ "$PHASE_SUITES" != "$ENGINE_SKIP_PHASE" ] || "$ENGINE_SKIP_REPORT" "$name" "$kind" "$output"
+  [ "$PHASE_SUITES" != "$ENGINE_SKIP_PHASE" ] || "$ENGINE_SKIP_REPORT" "$name" "$kind" "$said"
   if [ "$timed_out" -eq 1 ]; then
     noter_suite "$name" "$label" "$kind" "délai" ""
-    ligne "$label" "?" "ÉCHEC: timeout exceeded ($DELAI s) · $DURATION_TEXT s"
-    printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
-    garder_rouge "$label" "ÉCHEC: timeout exceeded ($DELAI s)" "$output"
+    local limit=${SU_DELAI[$i]:-$DELAI}
+    ligne "$label" "?" "ÉCHEC: timeout exceeded ($limit s) · $DURATION_TEXT s"
+    [ "$hidden" = 1 ] || printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
+    garder_rouge "$label" "ÉCHEC: timeout exceeded ($limit s)" "$said"
     suites=$((suites + 1)); echecs=$((echecs + 1)); echouees+=("$name (timeout exceeded)")
     return
   fi
@@ -475,18 +625,27 @@ show_suite() {
     [ -z "$n" ] || n=$((10#$n))
     sautes_python=$((sautes_python + 10#$skipped))
     suites=$((suites + 1)); total=$((total + ${n:-0}))
+    if [ "$hidden" = 1 ]; then   # of the last line, the skipped count only
+      summary=""
+      if [ "$((10#$skipped))" -gt 0 ]; then
+        summary="skipped=$((10#$skipped))"
+        [ "$code" -ne 0 ] || summary="OK ($summary)"
+      fi
+    fi
     if [ "$code" -eq 0 ] && [ "${n:-0}" -gt 0 ]; then   # a suite that ran no test is red
       noter_suite "$name" "$label" python ok "$unittest_seconds"
-      ligne "$label" "$n" "$summary · $DURATION_TEXT s"
-      [ "$BAVARD" -eq 1 ] && printf '%s\n' "$output"
+      ligne "$label" "$n" "${summary:-OK} · $DURATION_TEXT s"
+      [ "$BAVARD" -eq 1 ] && [ "$hidden" = 0 ] && printf '%s\n' "$output"
     else
       noter_suite "$name" "$label" python "échec" "$unittest_seconds"
       no_test_note=""; [ "$n" != 0 ] || no_test_note="no test ran, "
-      ligne "$label" "${n:-?}" "ÉCHEC (code $code): $no_test_note$summary · $DURATION_TEXT s"
-      list_failures python "$output"
-      failed_tests_line "$name" "$output"
-      printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
-      garder_rouge "$label" "ÉCHEC (code $code)" "$output"
+      local reason=": $no_test_note$summary"
+      if [ "$hidden" = 1 ]; then reason="$no_test_note$summary"; reason=${reason%, }; reason=${reason:+: $reason}; fi
+      ligne "$label" "${n:-?}" "ÉCHEC (code $code)$reason · $DURATION_TEXT s"
+      list_failures python "$said"
+      failed_tests_line "$name" "$said"
+      [ "$hidden" = 1 ] || printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
+      garder_rouge "$label" "ÉCHEC (code $code)" "$said"
       echecs=$((echecs + 1)); echouees+=("$name")
     fi
   else
@@ -507,21 +666,22 @@ show_suite() {
     [ "$kind" != npm ] || named_failure=$(printf '%s\n' "$output" | LC_ALL=C sed -n "s/$ENGINE_NAMED_FAILURE//p" | head -1)   # suite npm : un contrôle a refusé de la lancer
     if [ -n "$named_failure" ]; then
       noter_suite "$name" "$label" "$kind" "échec" ""
+      [ "$hidden" = 0 ] || named_failure="refused"
       ligne "$label" "?" "ÉCHEC: $named_failure · $DURATION_TEXT s"
-      printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
-      garder_rouge "$label" "ÉCHEC: $named_failure" "$output"
+      [ "$hidden" = 1 ] || printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
+      garder_rouge "$label" "ÉCHEC: $named_failure" "$said"
       echecs=$((echecs + 1)); echouees+=("$name")
     elif [ "$code" -eq 0 ] && [ -n "$passed" ] && [ "${failed:-1}" -eq 0 ] && [ "$n" -gt 0 ]; then
       noter_suite "$name" "$label" "$kind" ok ""
       ligne "$label" "$n" "OK$skip_note · $DURATION_TEXT s"
-      [ "$BAVARD" -eq 1 ] && printf '%s\n' "$output"
+      [ "$BAVARD" -eq 1 ] && [ "$hidden" = 0 ] && printf '%s\n' "$output"
     else
       noter_suite "$name" "$label" "$kind" "échec" ""
       no_test_note=""; { [ -z "$passed" ] || [ "$n" -ne 0 ]; } || no_test_note=", no test ran"
       ligne "$label" "$n" "ÉCHEC (code $code, ${failed:-?} failure(s)$failure_skip_note$no_test_note) · $DURATION_TEXT s"
-      list_failures shell "$output"
-      printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
-      garder_rouge "$label" "ÉCHEC (code $code)" "$output"
+      list_failures shell "$said"
+      [ "$hidden" = 1 ] || printf '%s\n' "$output" | tail -30 | sed 's/^/    /'
+      garder_rouge "$label" "ÉCHEC (code $code)" "$said"
       echecs=$((echecs + 1)); echouees+=("$name")
     fi
   fi
@@ -598,12 +758,19 @@ while [ "$shown" -lt "$NB" ]; do
     next_start=$((next_start + 1))
     if [ "${SU_ABSENT[$i]}" = 1 ]; then STATE[$i]=2; continue; fi
     observer_concurrence
+    [ "$ENGINE_RECORDING" != 1 ] || record_suite_open "$i"
+    [ "${ENGINE_SHOW_RUNNING:-0}" != 1 ] || say_running "$i"
     start_suite "$i"
     STATE[$i]=1; RUNNING+=("$i")
   done
   while [ "$shown" -lt "$NB" ] && [ "${STATE[$shown]}" = 2 ]; do
+    red_before=$echecs
     show_suite "$shown"
+    ENGINE_CLOSING=$ENGINE_RECORDING
+    [ "$ENGINE_RECORDING" != 1 ] || record_suite_close "$shown" $((echecs - red_before))
     shown=$((shown + 1))
+    ENGINE_CLOSING=0
+    [ -z "$ENGINE_PENDING" ] || interrompre "$ENGINE_PENDING"
   done
   [ "$shown" -lt "$NB" ] || break
   if [ "$TACHES" -eq 1 ] && [ "${#RUNNING[@]}" -eq 1 ]; then

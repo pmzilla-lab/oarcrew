@@ -1,4 +1,4 @@
-"""Delivered texts name the event and the role of a machine, never a time of day, a brand or one user's language (R-1188).
+"""Delivered texts name the event and the role of a machine, never a time of day, a brand or one user's language.
 
     python3 -I -B -m unittest discover -s tests/generic_texts -q
 """

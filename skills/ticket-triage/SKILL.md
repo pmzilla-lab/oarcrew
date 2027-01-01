@@ -33,8 +33,21 @@ Send all remaining doubts together, once, each with its ticket text and the evid
 
 These three models are defaults; the user may name others.
 
+## Bugs and improvements
+
+- A bug: something the spec or the documentation promises does not work.
+- An improvement: it works as intended and we want better.
+- In doubt: improvement.
+- In a product, a wrong figure or verdict is a bug that goes into a patch release, even if nothing crashes.
+
+A bug carries the label `type:bug`, beside `type:idea` and `type:feature`, with the same label and definition for the workshop and the product. The label replaces the title prefix "Bug: ".
+
+A bug that prevents working, or touches security or real data, goes into a patch release; other bugs and improvements wait for the next release.
+
+New and open tickets are typed, not closed ones. A ticket that mixes both kinds is split only if one of its bugs must leave before the rest.
+
 ## 4. Report, then write
 
-Give the counts by group, one row per ticket (number, title, state, proof or "none found", proposed action), then the questions for the user, one line each; the tickets to give up stand in one single list, each with its reason, that the user answers in one go. End with what was not read or checked.
+Give the counts by group, one row per ticket (number, title, state, kind, proof or "none found", proposed action), then the questions for the user, one line each; the tickets to give up stand in one single list, each with its reason, that the user answers in one go. End with what was not read or checked. The kind, bug or improvement, is a proposal for new and open tickets, empty for closed ones; its label is set by the project's ticket commands, only after the user's yes.
 
 Never delete a ticket. A delivered ticket keeps closing by itself, with no question: the green pass closes it, or `python3 -I tools/ticket_life.py close --ticket <key> --proof-file <file>` with its proof. A ticket judged useless, duplicate or obsolete is closed only with the user's yes, asked on that single list, with `python3 -I tools/ticket_life.py drop --ticket <key> --reason-file <file>`, the user told that `drop` also removes the ticket's worktrees. Without the `ticket_life` section of `workshop.json` or `tools/ticket_life.py`, say so and leave both as proposals. A correction of release or number stays a proposal. Never use a `gh` command.

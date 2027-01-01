@@ -1,4 +1,4 @@
-"""The start by the last delivered ticket and the kept "y" (R-1183): trigger, departure.wait_for_y, publish on a version told as ready.
+"""The start by the last delivered ticket and the kept "y": trigger, departure.wait_for_y, publish on a version told as ready.
 One test per scenario of the four requirements of the spec, named after it.
 
     python3 -I -B -m unittest discover -s tests/publish_release -q
