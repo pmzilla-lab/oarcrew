@@ -112,6 +112,20 @@ class Creation(KeyCase):
                 self.assertIn("withdr", done.all)
                 self.private_part_nowhere(done)
 
+    def test_an_empty_answer_for_a_repository_without_keys_means_no_key(self):
+        self.world["deploy_keys"], self.world["gh"] = [], "empty when none"
+        self.save_world()
+        done = self.launch()
+        self.assertEqual(done.returncode, 0, done.all)
+        self.assertEqual(self.titles(), ["workshop-publication"])
+
+    def test_another_repository_that_fails_without_refusing_the_key_proves_nothing(self):
+        self.world["rehearsal"] = "unreachable"
+        self.save_world()
+        done = self.launch()
+        self.assertNotEqual(done.returncode, 0, done.all)
+        self.assertEqual(self.titles(), ["reader"])
+
     def failed_key(self, behaviour):
         """A key that also opens the other repository, so it has to be withdrawn, with the service failing as `behaviour` says."""
         self.world["writable"] = [REMOTE, OTHER]
@@ -201,6 +215,23 @@ class Creation(KeyCase):
                 self.assertNotEqual(done.returncode, 0, done.all)
                 self.assertEqual(self.titles(), ["reader"])
                 self.private_part_nowhere(done)
+
+    def test_a_second_interruption_during_the_withdrawal_does_not_cut_it(self):
+        self.world.update(rehearsal="hang", gh="slow delete")
+        self.save_world()
+        child = subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "--settings", str(self.file), "--other", OTHER],
+                                 env=self.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 encoding="utf-8", start_new_session=True)
+        self.addCleanup(self.kill_group, child.pid)
+        for marker in ("hanging", "deleting"):
+            for _ in range(600):
+                if (self.fakes / marker).exists() or child.poll() is not None:
+                    break
+                time.sleep(0.05)
+            self.assertTrue((self.fakes / marker).exists(), f"never reached: {marker}")
+            child.send_signal(signal.SIGINT)
+        output = child.communicate(timeout=30)[0]
+        self.assertEqual(self.titles(), ["reader"], output)
 
     def test_dry_run_lists_and_says_without_creating_or_storing(self):
         done = self.launch("--dry-run")

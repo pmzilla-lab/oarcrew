@@ -75,6 +75,9 @@ def rehearse(state, address):
         time.sleep(60)
     if address in state.get("writable", [address]):
         return 0
+    if state.get("rehearsal") == "unreachable":   # the other address fails for another reason than a refusal
+        print("ssh: Could not resolve hostname", file=sys.stderr)
+        return 128
     print("git@host: Permission denied (publickey).", file=sys.stderr)
     return 128
 
@@ -217,6 +220,8 @@ def gh(argv):
             if behaviour == "keys unreadable" or (behaviour == "list down after add" and state.get("added")):
                 print("HTTP 404", file=sys.stderr)
                 return 1
+            if behaviour == "empty when none" and not keys:
+                return 0
             print(json.dumps(keys) if "--json" in argv else "".join(
                 f"{k['id']}\t{k['title']}\t{'read-only' if k['readOnly'] else 'read-write'}\n" for k in keys), end="")
             return 0
@@ -231,6 +236,9 @@ def gh(argv):
                 return 1
             return 0
         if action == "delete":
+            if behaviour == "slow delete":   # the caller is still waiting for the answer
+                (ROOT / "deleting").touch()
+                time.sleep(1)
             if behaviour == "delete refused":
                 print("HTTP 403: refused", file=sys.stderr)
                 return 1

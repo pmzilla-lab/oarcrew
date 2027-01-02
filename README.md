@@ -2,7 +2,7 @@
 
 **Agents row. You steer.**
 
-Oarcrew is a crew of AI agents for Claude Code that takes a change from need to delivery, with some tools your project provides, such as a ticket queue and a push gate. One writes the spec, another the tests, another the code, and nobody reviews their own work. You keep the decisions that are hard to undo.
+Oarcrew is a crew of AI agents for Claude Code that takes a change from need to delivery, with some tools your project provides, such as a ticket queue. One writes the spec, another the tests, another the code, and nobody reviews their own work. You keep the decisions that are hard to undo.
 
 ## Who it is for
 
@@ -12,7 +12,7 @@ You run a real product with Claude Code, mostly on your own, and you ship often.
 
 - **One role, one agent.** The agent that writes the tests does not write the code, and another one reviews.
 - **The spec comes first.** For a change with a spec, tests come from the spec and are seen to fail before the code exists; a small job can run from its ticket's brief, without one.
-- **Exit codes, not claims.** `run_suites` runs the test suites you declare and trusts their exit codes. The push gate is a program your project writes; Oarcrew delivers none.
+- **Exit codes, not claims.** `run_suites` runs the test suites you declare and trusts their exit codes. For a private repository, `push_workshop` can push a reviewed commit from a session; any other push gate is a program your project writes.
 - **You are asked what matters.** Agents settle what can be undone. Objectives, real data and publication stay with the person, who may let a fully proven version leave on its own after an announcement. Secrets stay with you too.
 
 ## Where it stands
@@ -48,7 +48,7 @@ The tools below, with their tests, and templates of the agents' definitions, of 
 | Here |
 |---|
 | `spec_drift`: warns when a spec changed after someone started modifying it |
-| `push_workshop`: publishes one reviewed commit of the private workshop repository from a session (a public one is refused), never by force (`main`, installed version, tag, release page, local `main`), from a folder the owner installs; `workshop_key`, run by the owner, creates and checks its one write key (see [setup](docs/setup.md)) |
+| `push_workshop`: pushes one reviewed commit of a branch to `main` of a private repository from a session (a public one is refused), never by force, then moves the local `main` forward, after the suites the project's settings call for; runs from a folder the owner installs; `workshop_key`, run by the owner, creates and checks its one write key (see [setup](docs/setup.md#push-a-reviewed-branch-from-a-session)) |
 | `run_suites`: runs the test suites a project declares in `workshop.json` (see [setup](docs/setup.md)); it trusts each command's exit code |
 | `install_version`: installs one fixed version of the workshop, never altered afterwards |
 | `release_answers`: keeps the totals of the yes/no answers users give on a release (see [setup](docs/setup.md#the-answers-on-a-release)) |

@@ -4,9 +4,13 @@
 """
 import re
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
 
 WORKSHOP = Path(__file__).resolve().parents[2]
 FOLDERS = ("agents", "commands", "docs/agents", "docs/process", "models", "skills")
@@ -66,7 +70,7 @@ class PlantedCases(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.copy = Path(folder.name)
         for name in FOLDERS:
-            shutil.copytree(WORKSHOP / name, self.copy / name, dirs_exist_ok=True)
+            copy_tracked(WORKSHOP / name, self.copy / name, dirs_exist_ok=True)
         for name in SINGLE_FILES:
             shutil.copy(WORKSHOP / name, self.copy / name)
 

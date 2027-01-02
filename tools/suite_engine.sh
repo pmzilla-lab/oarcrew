@@ -39,6 +39,9 @@
 # Time limit of a suite: SU_DELAI[i] when the launcher sets it, DELAI otherwise. A launcher that offers a recorder of test files sets
 # ENGINE_MEASURED=1: the recorder's result of suite i is $RUN/measured.i, and the line of a suite without one ends with "measured per suite".
 #
+# First suites: with SU_FIRST[i]=1 (unset, empty or 0: not one), suite i runs alone, serial or not, before every other suite. The launcher gives
+# them the lowest indexes, so that they are also shown first and come first when one suite runs at a time.
+#
 # Output not kept: with SU_KEEP_OUTPUT[i]=0 (unset, empty or 1: kept), no text of the output of suite i is shown, handed to the skip report, added
 # to the failures or the red outputs, or copied by the record: its result and counts only. $RUN holds it until the launcher removes it.
 #
@@ -207,7 +210,7 @@ OVERLAP=1
 MAX_OVERLAP=$(( TACHES / 2 )); [ "$MAX_OVERLAP" -ge 1 ] || MAX_OVERLAP=1   # au plus la moitié des tâches, au moins une
 }
 
-# Ordre de départ : avec une seule tâche, l'ordre déclaré ; avec plusieurs, les suites en parallèle (sans mesure d'abord, puis la plus longue
+# Ordre de départ : avec une seule tâche, l'ordre déclaré ; avec plusieurs, les premières suites (SU_FIRST), puis les suites en parallèle (sans mesure d'abord, puis la plus longue
 # estimée d'abord), puis les suites en série dans l'ordre déclaré.
 order_starts() {
 START_ORDER=()
@@ -215,6 +218,11 @@ if [ "$TACHES" -le 1 ]; then
   i=0; while [ "$i" -lt "$NB" ]; do START_ORDER+=("$i"); i=$((i + 1)); done
 else
   ORDER_LINE=""; order_computed=0
+  local first_list=""
+  i=0; while [ "$i" -lt "$NB" ]; do
+    if [ "${SU_FIRST[$i]:-0}" = 1 ]; then START_ORDER+=("$i"); first_list="${first_list:+$first_list, }${SU_NOM[$i]}"; fi
+    i=$((i + 1))
+  done
   if [ -n "$DUREES_FICHIER" ] || [ -n "$DUREES_PANNE" ]; then
     ORDER_LINE="$ENGINE_LABEL: declared start order (durations unavailable)"   # sans durées utilisables (fichier absent, illisible, vide, outil muet)
     if [ -z "$DUREES_PANNE" ] && [ -f "$ENGINE_ORDER_TOOL" ]; then
@@ -222,7 +230,7 @@ else
       if [ "$estimates_status" -eq 0 ]; then
         raw_order=$( { printf '%s\n' "$suite_estimates" | awk '{ print "E\t" $0 }'
                         i=0; while [ "$i" -lt "$NB" ]; do
-                          [ "${SU_SERIE[$i]}" = 0 ] && printf 'S\t%s\t%s:%s\n' "$i" "${SU_NOM[$i]}" "${SU_GENRE[$i]}"
+                          [ "${SU_SERIE[$i]}" = 0 ] && [ "${SU_FIRST[$i]:-0}" != 1 ] && printf 'S\t%s\t%s:%s\n' "$i" "${SU_NOM[$i]}" "${SU_GENRE[$i]}"
                           i=$((i + 1))
                         done; } \
           | awk -F'\t' '$1 == "E" { est[$2] = $3; next }
@@ -238,15 +246,16 @@ else
   fi
   if [ "$order_computed" -eq 0 ]; then
     i=0; while [ "$i" -lt "$NB" ]; do
-      [ "${SU_SERIE[$i]}" = 0 ] && START_ORDER+=("$i")
+      [ "${SU_SERIE[$i]}" = 0 ] && [ "${SU_FIRST[$i]:-0}" != 1 ] && START_ORDER+=("$i")
       i=$((i + 1))
     done
   fi
   serial_list=""
   i=0; while [ "$i" -lt "$NB" ]; do
-    if [ "${SU_SERIE[$i]}" = 1 ]; then START_ORDER+=("$i"); serial_list="${serial_list:+$serial_list, }${SU_NOM[$i]}"; fi
+    if [ "${SU_SERIE[$i]}" = 1 ] && [ "${SU_FIRST[$i]:-0}" != 1 ]; then START_ORDER+=("$i"); serial_list="${serial_list:+$serial_list, }${SU_NOM[$i]}"; fi
     i=$((i + 1))
   done
+  [ -z "$first_list" ] || echo "$ENGINE_LABEL: first, one at a time: $first_list"
   echo "$ENGINE_LABEL: $TACHES suites at once, then in series: ${serial_list:-none}"
   if [ "$OVERLAP" -eq 1 ]; then
     overlap_list=""; no_overlap_list=""
@@ -755,6 +764,8 @@ while [ "$shown" -lt "$NB" ]; do
     i=${START_ORDER[$next_start]}
     # une suite en série tourne seule, sauf une entrée « chevauche » sous les quatre conditions de serie_peut_partir
     if [ "$TACHES" -gt 1 ] && [ "${SU_SERIE[$i]}" = 1 ] && ! serie_peut_partir "$i"; then break; fi
+    # A first suite runs alone: it waits for the one before it, and every other suite waits for it.
+    if [ "${#RUNNING[@]}" -gt 0 ] && { [ "${SU_FIRST[$i]:-0}" = 1 ] || [ "${SU_FIRST[${RUNNING[0]}]:-0}" = 1 ]; }; then break; fi
     next_start=$((next_start + 1))
     if [ "${SU_ABSENT[$i]}" = 1 ]; then STATE[$i]=2; continue; fi
     observer_concurrence

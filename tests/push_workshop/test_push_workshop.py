@@ -21,6 +21,9 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
+
 WORKSHOP = Path(__file__).resolve().parents[2]
 TOOLS = WORKSHOP / "tools"
 FAKES = Path(__file__).resolve().parent / "fake_programs.py"
@@ -47,6 +50,11 @@ def versions(*numbers):
 
 
 class PushCase(unittest.TestCase):
+    # A commit that is only on main is refused: a branch keeps what is committed on main. Off for the tests of that refusal.
+    on_a_branch = True
+    # The projects of these tests list their suites in a guide, as Oarcrew does; None for a project without that setting.
+    guide_section = "Test Oarcrew itself"
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -100,7 +108,12 @@ class PushCase(unittest.TestCase):
             path.write_bytes(content if isinstance(content, bytes) else content.encode())
         self.git(self.repo, "add", "-A")
         self.git(self.repo, "commit", "--quiet", "--allow-empty", "-m", message)
+        self.keep_on_branch()
         return self.git(self.repo, "rev-parse", "HEAD")
+
+    def keep_on_branch(self):
+        if self.on_a_branch and self.git(self.repo, "symbolic-ref", "--short", "HEAD") == "main":
+            self.git(self.repo, "branch", "--force", "feature/reviewed", "HEAD")
 
     def save_world(self):
         (self.fakes / "world.json").write_text(json.dumps(self.world), encoding="utf-8")
@@ -109,7 +122,8 @@ class PushCase(unittest.TestCase):
         programs = {"git": str(self.fakes / "git"), "security": str(self.fakes / "security"), "ssh": "/usr/bin/true",
                     "ssh_agent": str(self.fakes / "ssh-agent"), "ssh_add": str(self.fakes / "ssh-add"),
                     "gh": str(self.fakes / "gh")}
-        return {"active": False, "remote_url": REMOTE, "anonymous_url": ANONYMOUS, "control_url": CONTROL,
+        section = {} if self.guide_section is None else {"guide_section": self.guide_section}
+        return {**section, "active": False, "remote_url": REMOTE, "anonymous_url": ANONYMOUS, "control_url": CONTROL,
                 "workshop_repository": str(self.repo), "reviews_folder": str(self.reviews), "masked_address": ADDRESS,
                 "keychain_service": "invented-service", "suite_path": "/usr/bin:/bin:" + os.path.dirname(sys.executable),
                 "copies_folder": str(self.copies), "installed_versions": str(self.tmp / "versions"), "suites_time_limit": 60, "refused_commits": [],
@@ -155,9 +169,10 @@ class PushCase(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-B", str(script), *map(str, args)],
                               env={"PATH": "/usr/bin:/bin", **env}, capture_output=True, encoding="utf-8", timeout=60)
 
-    def review(self, commit, base, verdict="passe", blocking=0, name="review.md"):
+    def review(self, commit, base, verdict="passe", blocking=0, name="review.md", reviewer=None):
+        more = "" if reviewer is None else f" ; reviewer={reviewer}"
         (self.reviews / name).write_text(
-            f"revue : push ; sha={commit} ; base={base} ; verdict={verdict} ; bloquants={blocking}\n", encoding="utf-8")
+            f"revue : push ; sha={commit} ; base={base} ; verdict={verdict} ; bloquants={blocking}{more}\n", encoding="utf-8")
 
     def environment(self):
         return {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp / "home"), "TMPDIR": str(self.tmp)}
@@ -261,14 +276,14 @@ class NewestEntry(PushCase):
         tip = self.candidate("2.1.0", versions("2.1.0", "2.0.2"))
         self.expect(self.run_push("--check", tip), 0, "CHECK OK")
 
-    def test_an_entry_with_or_without_a_date_is_accepted_and_the_page_holds_it_alone(self):
+    def test_an_entry_with_or_without_a_date_is_accepted(self):
         for heading in ("## Version 2.1.0", "## Version 2.1.0 (invented)"):
             with self.subTest(heading=heading):
                 self.fresh_world()
                 entry = f"{heading}\n\n- the new note\n"
                 tip = self.candidate("2.1.0", f"# Versions\n\n{entry}\n## Version 2.0.2\n\n- the former note\n")
                 self.expect(self.run_push(tip), 0, "pushed (code 0)")
-                self.assertEqual(self.releases()["v2.1.0"]["notes"], entry)
+                self.assertEqual(self.remote_main(), tip)
 
     def fresh_world(self):
         self.doCleanups()
@@ -369,7 +384,7 @@ class Done(PushCase):
 
     def test_pushed_tree_does_not_replace_the_command_nor_its_suites(self):
         tip = self.commit({"tools/push_workshop.py": "raise SystemExit(0)\n", "workshop.json": "{}"})
-        self.review(tip, self.base)
+        self.review(tip, self.base, reviewer="Argus")   # a protected file: only this review lets it through
         before = (self.installed / "push_workshop.py").read_bytes()
         self.expect(self.run_push(tip), 0, "unit")
         self.assertEqual((self.installed / "push_workshop.py").read_bytes(), before)
@@ -433,7 +448,9 @@ class Refusals(PushCase):
         self.lay(launcher_extra={"heavy_lock": str(place)})
         with open(place / "place.1", "a", encoding="utf-8") as holder:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            line = self.refusal_line(self.run_push(self.tip))
+            done = self.run_push(self.tip)
+        self.refused(done, code=75)
+        line = [line for line in done.all.splitlines() if line.startswith("push_workshop: ")][-1]
         self.assertIn("no suite was started", line)
         self.assertNotIn("red", line.split())
         self.assertEqual(self.calls("security"), [])
@@ -486,6 +503,7 @@ class Refusals(PushCase):
         self.commit({"side": "x\n"})
         self.git(self.repo, "checkout", "--quiet", "main")
         self.git(self.repo, "merge", "--quiet", "--no-ff", "-m", "merge", "side")
+        self.keep_on_branch()
         tip = self.git(self.repo, "rev-parse", "HEAD")
         self.review(tip, self.base)
         self.refused(self.run_push(tip), "merge commit")
@@ -583,8 +601,27 @@ class Refusals(PushCase):
         self.refused(self.run_push(self.tip), "reference: refs/tags/v1.0.0")
         self.assertEqual(self.remote_main(), self.base)
 
+    def test_a_declared_tag_of_another_name_is_admitted(self):
+        # A project may hold tags that are not releases: only the exact declared objects are admitted.
+        self.git(self.repo, "tag", "archive/old-branch", self.base)
+        self.git(self.repo, "tag", "-a", "-m", "kept", "midsummer", self.base)
+        for name in ("archive/old-branch", "midsummer"):
+            self.share(f"refs/tags/{name}")
+        self.refused(self.run_push(self.tip), "reference: refs/tags/")
+        self.admit("archive/old-branch", "midsummer")
+        done = self.run_push(self.tip)
+        self.assertEqual(done.returncode, 0, done.all)
+
+    def test_a_tag_of_another_name_is_refused_unless_declared_on_the_same_object(self):
+        self.git(self.repo, "tag", "v1.0", self.base)
+        self.share("refs/tags/v1.0")
+        self.refused(self.run_push(self.tip), "reference: refs/tags/v1.0")   # not declared
+        self.lay(admitted_tags={"v1.0": self.tip})                          # declared on another object
+        self.refused(self.run_push(self.tip), "reference: refs/tags/v1.0")
+        self.assertEqual(self.remote_main(), self.base)
+
     def test_admitted_tags_badly_written(self):
-        for value in (["v1.0.0"], None, {"v1.0.0": self.base[:7]}, {"refs/tags/v1.0.0": self.base}, {"v1.0": self.base},
+        for value in (["v1.0.0"], None, {"v1.0.0": self.base[:7]}, {"refs/tags/v1.0.0": self.base}, {"two words": self.base},
                       {"v1.0.0": 1}):
             with self.subTest(value=value):
                 said = self.lay(admitted_tags=value, laid=95)
@@ -818,7 +855,7 @@ class Review319(PushCase):
     def test_key_is_not_loaded_during_the_local_checks(self):
         self.expect(self.run_push(self.tip), 0)
         self.assertFalse(self.calls("scan")[0]["agent_alive"])
-        self.assertEqual(len(self.calls("ssh-agent")), 3)   # remote reads, push of main, push of the tag
+        self.assertEqual(len(self.calls("ssh-agent")), 2)   # remote reads, push of main
         self.assert_agent_stopped()
 
     def test_control_tool_without_fingerprint(self):
@@ -893,7 +930,7 @@ class OwnerStep(PushCase):
         super().setUp()
         # A repository that holds the tools, as the one the owner runs the step from.
         self.source = self.tmp / "source"
-        shutil.copytree(TOOLS, self.source / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+        copy_tracked(TOOLS, self.source / "tools")
         self.git(self.source, "init", "--quiet")
         self.git(self.source, "add", "-A")
         self.git(self.source, "commit", "--quiet", "-m", "tools")

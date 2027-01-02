@@ -27,6 +27,9 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
+
 RACINE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RACINE / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -294,7 +297,7 @@ class AvecOutil(unittest.TestCase):
         cls.base = base
         cls.depot = base / "depot"
         cls.depot.mkdir()
-        shutil.copytree(RACINE / "tools", cls.depot / "tools", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        copy_tracked(RACINE / "tools", cls.depot / "tools", without=("*.pyc",))
         compose = RACINE / "compose.yml"
         (cls.depot / "compose.yml").write_text(compose.read_text(encoding="utf-8") if compose.is_file() else "services:\n  db:\n    image: example/db:1\n", encoding="utf-8")
         write_settings(cls.depot)

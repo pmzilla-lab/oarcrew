@@ -398,7 +398,7 @@ def check_main(module, life, main_folder, main_ref, source, branch, ticket, trig
     tip = branch_tip(main_folder, main_ref)
     if tip is None:
         raise Failed(f"reference {main_ref} not found")
-    if tip == branch_tip(main_folder, module.LAST_PASS):   # no suite; the tickets are told again
+    if not again and tip == branch_tip(main_folder, module.LAST_PASS):   # no suite; the tickets are told again
         life.forget()
         module.guarded(life.passed, tip)
         say(f"main {tip[:7]}: green")
@@ -427,6 +427,8 @@ def check_main(module, life, main_folder, main_ref, source, branch, ticket, trig
         if (last is None or not contains(main_folder, last, tip)) and \
                 git(main_folder, "update-ref", "--create-reflog", "-m", "red check", RED_REF, tip)[0] != 0:
             warn(f"{RED_REF} not written")
+        if branch_tip(main_folder, module.LAST_PASS) == tip and git(main_folder, "update-ref", "-d", module.LAST_PASS, tip)[0] != 0:
+            warn(f"{module.LAST_PASS} still names {tip[:7]}, which is red")   # a red run again takes the green back
         module.say(f"suites red (code {code}), no ticket delivered")
         say_red(main_folder, main_ref, tip, source)
         return 1
@@ -571,7 +573,7 @@ def cmd_check(args):
             raise Failed(f"check not started: no command {TICKETS}.suites_command")
         source = red_source()
         branch = main_ref.removeprefix(REMOTES).partition("/")[2] or main_ref.rsplit("/", 1)[-1]
-        trigger = os.environ.get("RUN_SUITES_TRIGGER") or "push"
+        trigger = os.environ.get("RUN_SUITES_TRIGGER") or "check"
         deadline = time.monotonic() + (args.wait or 0) * 60
         while True:   # each try reads main again: pushes made meanwhile are taken together
             code = check_main(module, life, main_folder, main_ref, source, branch, None, trigger, again=args.again)
@@ -728,7 +730,7 @@ def main(argv=None):
     listing.add_argument("--remove", action="store_true")
     check = commands.add_parser("check", help="run the suites on the tip of main, unless it is already proven")
     check.add_argument("--wait", type=minutes, help="minutes during which a taken place is tried again")
-    check.add_argument("--again", action="store_true", help="run again on the last red commit")
+    check.add_argument("--again", action="store_true", help="run again on the last green or red commit")
     commands.add_parser("state", help="say whether main is green, red or not checked, and the last green commit")
     args = parser.parse_args(argv)
     return {"check": cmd_check, "state": cmd_state, "push": cmd_push, "main-commit": cmd_main_commit, "done": cmd_done, "ready": cmd_ready, "worktrees": cmd_worktrees}[args.command](args)

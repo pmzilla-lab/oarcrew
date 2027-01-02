@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The owner's step: lay push_workshop.py in a folder of its own, switched off, then switch it on. Refused inside a session.
 
-    python3 -I -B tools/push_install.py lay <folder> --settings F --suites F --hook F --known-hosts F [--control F ...]
+    python3 -I -B tools/push_install.py lay <folder> --settings F --suites F --hook F --known-hosts F [--control F ...] [--local-trial]
     python3 -I -B tools/push_install.py activate <folder> --review F
 
-`lay` refuses an existing folder. `--control` names every file of the control tool that the command runs: each gets a fingerprint.
+`lay` refuses an existing folder, and a `remote_url` that is a local path unless `--local-trial` is given (trials only). `--control` names every file of the control tool that the command runs: each gets a fingerprint.
 `activate` asks for a passed review naming the commit of this repository whose command is the installed one. Codes: 0 done, 95 refused.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import push_workshop as push  # noqa: E402
 
 TOOLS = ("push_workshop.py", "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py", "test_runs.py",
-         "file_times.py")
+         "file_times.py", "guide_suites.py")
 
 
 class Refused(Exception):
@@ -54,7 +54,12 @@ def lay(args):
     os.chmod(folder / push.HOOK, 0o755)
     (folder / push.JOURNAL).touch()
     write_fingerprints(folder, controls)
-    push.read_settings(folder, push.check_fingerprints(folder))
+    local = args.local_trial and push.repository_of(str(settings.get("remote_url")), ("ssh",)) is None   # the option admits a path
+    try:
+        push.read_settings(folder, push.check_fingerprints(folder), local)
+    except push.Stop:
+        (folder / "push_workshop.py").unlink()   # a refused laying leaves no command to run
+        raise
     print("push_install: laid, not in service")
 
 
@@ -89,6 +94,7 @@ def main(argv):
     for option in ("--settings", "--suites", "--hook", "--known-hosts"):
         laying.add_argument(option, required=True)
     laying.add_argument("--control", action="append", default=[])
+    laying.add_argument(push.TRIAL, action="store_true")
     activating = steps.add_parser("activate")
     activating.add_argument("folder")
     activating.add_argument("--review")

@@ -41,7 +41,7 @@ DEFAULT_DAYS = 30
 DEFAULT_KB = 1024  # size of a kept output, its errors and marks aside
 SUITE_RESULTS = ("green", "red", "timeout", "interrupted", "not-proven")
 PASS_RESULTS = ("green", "red", "incomplete", "refused", "interrupted")
-TRIGGERS = ("session", "push", "night", "author")
+TRIGGERS = ("session", "push", "night", "author", "check")
 GIT_REDIRECTIONS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
 
 SCHEMA = (

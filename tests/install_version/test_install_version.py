@@ -13,6 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
+
 WORKSHOP = Path(__file__).resolve().parents[2]
 SCRIPT = WORKSHOP / "tools" / "install_version.py"
 USAGE = "install_version: usage: install_version.py <commit> --into <folder>"
@@ -291,10 +294,7 @@ class Installation(unittest.TestCase):
 
     def test_suite_run_from_the_version(self):
         shutil.copyfile(WORKSHOP / "tools" / "spec_drift.py", self.repo / "tools" / "spec_drift.py")
-        shutil.copytree(
-            WORKSHOP / "tests" / "spec_drift", self.repo / "tests" / "spec_drift",
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
+        copy_tracked(WORKSHOP / "tests" / "spec_drift", self.repo / "tests" / "spec_drift")
         commit = self.commit_all()
         self.install(commit)
         version = self.into / commit

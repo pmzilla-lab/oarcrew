@@ -1,4 +1,5 @@
-"""The publication command after the push of main: installed version, tag, release page, local main, second call.
+"""The push command after the push of main: the local main, a second call, and the tags it admits. It makes no tag, release
+page nor installed version.
 
     python3 -I -B -m unittest discover -s tests/push_workshop -q
 
@@ -43,6 +44,15 @@ class Publication(PushCase):
                               capture_output=True, encoding="utf-8", check=True)
         return done.stdout.strip()
 
+    def lay_own_tag(self, commit, number):
+        """On the remote, the annotated tag that depends only on the commit (see expected_tag)."""
+        who = self.git(self.repo, "log", "-1", "--date=raw", "--format=%cn <%ce> %cd", commit)
+        body = f"object {commit}\ntype commit\ntag v{number}\ntagger {who}\n\nv{number}\n"
+        done = subprocess.run([REAL_GIT, "-C", str(self.remote), "hash-object", "-t", "tag", "-w", "--stdin"], input=body,
+                              capture_output=True, encoding="utf-8", check=True)
+        self.assertEqual(done.stdout.strip(), self.expected_tag(commit, number))
+        self.git(self.remote, "update-ref", f"refs/tags/v{number}", done.stdout.strip())
+
     def target(self, repository, tag):
         return self.git(repository, "rev-parse", f"refs/tags/{tag}^{{commit}}")
 
@@ -64,89 +74,26 @@ class Publication(PushCase):
 
 
 class Tag(Publication):
-    def test_new_version_main_read_back_then_installed_then_tagged(self):
-        self.publish()
-        self.assertEqual(self.remote_main(), self.tip)
-        self.assertEqual((self.installed_version(self.tip) / "VERSION").read_text(), "0.2.0\n")
-        listed = self.git(self.repo, "ls-tree", "-r", "--name-only", self.tip).splitlines()
-        found = sorted(str(p.relative_to(self.installed_version(self.tip)))
-                       for p in self.installed_version(self.tip).rglob("*") if p.is_file())
-        self.assertEqual(found, sorted(listed))
-        self.assertEqual(self.remote_tags(), {self.tag: self.expected_tag(self.tip, "0.2.0")})
-        self.assertEqual(self.target(self.remote, self.tag), self.tip)
-        pushed = [c["argv"][-1] for c in self.calls("git", "push") if "--dry-run" not in c["argv"]]
-        self.assertEqual(len(pushed), 2)
-        self.assertTrue(pushed[0].endswith(":refs/heads/main") and pushed[1].endswith("refs/tags/v0.2.0"), pushed)
-        for call in self.calls("git", "push"):
-            self.assertFalse([a for a in call["argv"] if a.startswith("--force") or a == "-f" or a.startswith("+")])
-        self.assertEqual(self.git(self.repo, "for-each-ref", "refs/tags"), "")   # not created in the workshop repository
-
-    def test_installation_failed_no_tag_and_code_99(self):
-        (self.tmp / "versions").write_text("a file in place of the folder", encoding="utf-8")
-        self.publish(None, 99, "published, incomplete", "missing", "(code 99)")
-        self.assertEqual(self.remote_main(), self.tip)
-        self.nothing_after_main(self.tip)
-
-    def test_key_is_unloaded_while_the_installation_runs_a_file_of_the_commit(self):
-        mark = self.tmp / "installation-saw"
-        probe = ("import json, os\n"
-                 "from pathlib import Path\n"
-                 f"_alive = []\nfor _line in Path({str(self.fakes / 'calls.jsonl')!r}).read_text().splitlines():\n"
-                 "    _call = json.loads(_line)\n"
-                 "    if _call['program'] == 'ssh-agent':\n"
-                 "        try:\n"
-                 "            os.kill(_call['pid'], 0)\n"
-                 "            _alive.append(_call['pid'])\n"
-                 "        except ProcessLookupError:\n"
-                 "            pass\n"
-                 f"Path({str(mark)!r}).write_text(json.dumps([\n"
-                 "    'SSH_AUTH_SOCK' in os.environ or 'GIT_SSH_COMMAND' in os.environ, bool(_alive)]))\n")
-        future = "from __future__ import annotations\n"
-        source = (self.repo / "tools" / "install_version.py").read_text(encoding="utf-8")
-        self.assertIn(future, source)
-        tip = self.commit({"tools/install_version.py": source.replace(future, future + probe, 1)})
-        self.review(tip, self.base)
-        self.publish(tip)
-        self.assertEqual(mark.read_text(), "[false, false]")
-
-    def test_installed_version_that_differs_from_the_commit_stops_before_the_tag(self):
-        folder = self.installed_version(self.tip)
-        folder.mkdir(parents=True)
-        (folder / "VERSION").write_text("another content\n", encoding="utf-8")
-        self.publish(None, 99, "published, incomplete")
-        self.nothing_after_main(self.tip)
-
     def test_tag_on_another_commit_on_the_remote_pushes_nothing(self):
         self.git(self.remote, "update-ref", f"refs/tags/{self.tag}", self.base)
-        done = self.refused_before_push(self.tag, self.base[:7], self.tip[:7])
+        done = self.refused_before_push(f"refs/tags/{self.tag}")
         self.assertEqual(self.remote_tags(), {self.tag: self.base}, done.all)
-
-    def test_tag_on_another_commit_in_the_workshop_repository_pushes_nothing(self):
-        self.git(self.repo, "tag", self.tag, self.base)
-        self.refused_before_push(self.tag, self.base[:7], self.tip[:7])
 
     def test_tag_already_on_this_commit_with_the_same_object_is_kept(self):
         self.publish()
+        self.lay_own_tag(self.tip, "0.2.0")   # as the publication leaves it on the private repository
         before = self.remote_tags()
-        self.publish()
+        self.publish(None, 0, "already")
         self.assertEqual(self.remote_tags(), before)
-        self.assertEqual(len([c for c in self.calls("git", "push") if c["argv"][-1].endswith(f"refs/tags/{self.tag}")]), 1)
+        self.assertEqual(len(self.main_pushes()), 1)
 
-    def test_tag_on_this_commit_with_another_object_is_kept_and_warned(self):
+    def test_tag_on_this_commit_with_another_object_is_refused_and_kept(self):
         self.git(self.repo, "update-ref", "refs/heads/release", self.tip)
         self.git(self.remote, "fetch", "--quiet", "--no-tags", str(self.repo), "release")
         self.git(self.remote, "tag", "-a", "-m", "made by hand", self.tag, self.tip)
         before = self.remote_tags()
-        done = self.publish()
+        self.refused_before_push(f"refs/tags/{self.tag}")
         self.assertEqual(self.remote_tags(), before)
-        self.assertEqual(len([line for line in done.all.splitlines() if self.tag in line and "admit" in line]), 1, done.all)
-
-    def test_tag_push_reported_as_successful_but_absent_on_the_remote_gives_99_and_no_page(self):
-        self.change_world(tag_push="lie")
-        self.publish(None, 99, "the tag was not read back on the remote")
-        self.assertEqual(self.remote_main(), self.tip)
-        self.nothing_after_main(self.tip)
-        self.assertEqual([c for c in self.calls("gh") if "create" in c["argv"]], [])
 
     def test_version_badly_written_is_refused_before_any_push(self):
         tip = self.commit({"VERSION": "2.4\n"})
@@ -160,11 +107,11 @@ class Tag(Publication):
         self.nothing_after_main(self.tip)
         self.assertEqual([c for c in self.calls("gh") if "create" in c["argv"]], [])
 
-    def test_trial_says_the_three_effects_and_changes_none(self):
+    def test_trial_says_where_the_local_main_would_go_and_changes_nothing(self):
         self.git(self.repo, "update-ref", "refs/heads/release", self.tip)
         self.git(self.repo, "reset", "--quiet", "--hard", self.base)
         done = self.run_push("--check", self.tip)
-        self.expect(done, 0, self.tag, "release", "main", "CHECK OK")
+        self.expect(done, 0, f"local main: would move forward to {self.tip[:7]}", "CHECK OK")
         self.assertEqual(self.remote_main(), self.base)
         self.nothing_after_main(self.tip)
         self.assertEqual(self.git(self.repo, "rev-parse", "main"), self.base)
@@ -173,15 +120,6 @@ class Tag(Publication):
 
 
 class ReleasePage(Publication):
-    def test_page_created_with_the_entry_of_that_version_only(self):
-        self.publish()
-        self.assertEqual(list(self.releases()), [self.tag])
-        page = self.releases()[self.tag]
-        self.assertEqual((page["title"], page["repo"], page["verified"]), (self.tag, "fake/private", True))
-        self.assertIn("note of 0.2.0", page["notes"])
-        self.assertNotIn("note of 0.1.0", page["notes"])
-        self.assertNotIn("note of 0.3.0", page["notes"])
-
     def test_page_already_there_is_unchanged(self):
         page = {self.tag: {"title": "mine", "notes": "mine", "repo": "fake/private", "verified": True}}
         self.change_world(releases=page)
@@ -198,59 +136,16 @@ class ReleasePage(Publication):
     def page_warnings(self, done):
         return [line for line in done.all.splitlines() if "warning" in line and "release page" in line]
 
-    def test_page_already_there_with_other_notes_is_warned_and_unchanged(self):
-        page = self.page(notes="mine")
-        done = self.publish()
-        self.assertEqual(self.page_warnings(done), ["push_workshop: warning: release page v0.2.0 differs: notes"], done.all)
-        self.assertEqual(self.releases(), page)
-
-    def test_draft_with_another_title_is_warned_by_the_trial_and_unchanged(self):
-        page = self.page(title="mine", draft=True)
-        done = self.run_push("--check", self.tip)
-        self.expect(done, 0, "CHECK OK")
-        self.assertEqual(self.page_warnings(done), ["push_workshop: warning: release page v0.2.0 differs: draft, title"], done.all)
-        self.assertEqual(self.releases(), page)
-        self.assertEqual(self.remote_main(), self.base)
-
     def test_page_that_differs_only_by_line_ends_and_a_final_blank_line_is_not_warned(self):
         page = self.page(notes="## Version 0.2.0 (invented)\r\n\r\n- note of 0.2.0\r\n\r\n")
         done = self.publish()
         self.assertEqual(self.page_warnings(done), [], done.all)
         self.assertEqual(self.releases(), page)
 
-    def test_page_absent_is_created_without_a_warning(self):
-        done = self.publish()
-        self.assertEqual(self.page_warnings(done), [], done.all)
-        self.assertEqual(self.releases()[self.tag]["notes"], "## Version 0.2.0 (invented)\n\n- note of 0.2.0\n")
-
     def test_version_without_notes_is_refused_before_any_push(self):
         tip = self.commit({"docs/versions.md": versions("0.1.0")})
         self.review(tip, self.base)
         self.refused_before_push("versions.md", commit=tip)
-
-    def test_release_service_down_at_creation_leaves_main_install_and_tag(self):
-        self.change_world(gh="no create")
-        self.publish(None, 99, "published, incomplete", "(code 99)")
-        self.assertEqual(self.remote_main(), self.tip)
-        self.assertTrue(self.installed_version(self.tip).is_dir())
-        self.assertEqual(list(self.remote_tags()), [self.tag])
-        self.assertEqual(self.releases(), {})
-
-    def test_interruption_after_the_read_back_of_main_gives_99(self):
-        self.change_world(gh="hang create")
-        child = subprocess.Popen([sys.executable, "-I", "-B", str(self.installed / "push_workshop.py"), self.tip],
-                                 env=self.environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
-        self.addCleanup(child.kill)
-        for _ in range(600):
-            if (self.fakes / "hanging").exists():
-                break
-            time.sleep(0.05)
-        self.assertTrue((self.fakes / "hanging").exists(), "the page was never being created")
-        child.send_signal(signal.SIGTERM)
-        output = child.communicate(timeout=90)[0]
-        self.assertEqual(child.returncode, 99, output)
-        self.assertEqual(self.remote_main(), self.tip)
-        self.assert_agent_stopped()
 
     def test_git_never_receives_the_gh_login(self):
         self.expect(self.run_push(self.tip, env={"GH_TOKEN": "INVENTEDTOKEN", "GITHUB_TOKEN": "INVENTEDTOKEN"}), 0)
@@ -260,18 +155,9 @@ class ReleasePage(Publication):
         self.assertEqual([c["argv"] for c in calls
                           if any("git-credential" in a or "gh auth" in a or "INVENTEDTOKEN" in a for a in c["argv"])], [])
 
-    def test_release_service_unreadable_before_the_push(self):
-        self.change_world(gh="down")
-        self.refused_before_push()
-        self.nothing_after_main(self.tip)
-
-    def test_gh_gets_neither_the_key_nor_an_agent_and_git_no_gh_login(self):
+    def test_gh_is_never_called_and_the_key_agent_is_stopped(self):
         self.publish()
-        calls = self.calls("gh")
-        self.assertTrue(calls)
-        self.assertEqual({(c["agent"], c["agent_alive"]) for c in calls}, {(False, False)})
-        self.assertNotIn("auth", [c["argv"][0] for c in calls])
-        self.assertEqual([c for c in calls if "token" in c["argv"]], [])
+        self.assertEqual(self.calls("gh"), [])
         self.assert_agent_stopped()
 
 
@@ -309,7 +195,7 @@ class LocalFolder(Publication):
         done = self.publish(self.published, 99, "published, incomplete", *texts)
         self.assertEqual(self.head(), before)
         self.assertEqual(self.remote_main(), self.published)
-        self.assertEqual(list(self.releases()), [self.tag])
+        self.nothing_after_main(self.published)
         return done
 
     def hook(self, name, body):
@@ -341,7 +227,42 @@ class LocalMain(LocalFolder):
         self.assertEqual(self.head(), ahead)
         self.assertEqual(self.status(), [])
         self.assertEqual(self.remote_main(), self.published)
-        self.assertEqual(list(self.releases()), [self.tag])
+        self.nothing_after_main(self.published)
+
+    def test_key_is_unloaded_while_a_hook_of_the_folder_runs(self):
+        mark = self.tmp / "hook-saw"
+        probe = ("import json, os\n"
+                 "from pathlib import Path\n"
+                 f"alive = []\nfor line in Path({str(self.fakes / 'calls.jsonl')!r}).read_text().splitlines():\n"
+                 "    call = json.loads(line)\n"
+                 "    if call['program'] == 'ssh-agent':\n"
+                 "        try:\n"
+                 "            os.kill(call['pid'], 0)\n"
+                 "            alive.append(call['pid'])\n"
+                 "        except ProcessLookupError:\n"
+                 "            pass\n"
+                 f"Path({str(mark)!r}).write_text(json.dumps([\n"
+                 "    'SSH_AUTH_SOCK' in os.environ or 'GIT_SSH_COMMAND' in os.environ, bool(alive)]))\n")
+        self.hook("post-merge", f"'{sys.executable}' -B - <<'PROBE'\n{probe}PROBE\n")
+        self.publish(self.published)
+        self.assertTrue(self.calls("ssh-agent"))
+        self.assertEqual(mark.read_text(), "[false, false]")
+
+    def test_interruption_after_the_read_back_of_main_gives_99(self):
+        self.hook("post-merge", f"touch '{self.fakes / 'hanging'}'\nsleep 5\n")
+        child = subprocess.Popen([sys.executable, "-I", "-B", str(self.installed / "push_workshop.py"), self.published],
+                                 env=self.environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.addCleanup(child.kill)
+        for _ in range(600):
+            if (self.fakes / "hanging").exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue((self.fakes / "hanging").exists(), "the hook of the folder never ran")
+        child.send_signal(signal.SIGTERM)
+        output = child.communicate(timeout=90)[0]
+        self.assertEqual(child.returncode, 99, output)
+        self.assertEqual(self.remote_main(), self.published)
+        self.assert_agent_stopped()
 
     def test_uncommitted_work_on_a_file_of_the_commit_stops_the_advance(self):
         self.git(self.repo, "reset", "--quiet", "--hard", self.start)
@@ -487,9 +408,11 @@ class OwnTags(Publication):
 
     def test_next_version_accepts_the_tag_of_the_previous_one_with_the_same_copy(self):
         self.publish()
+        self.lay_own_tag(self.tip, "0.2.0")
         later = self.next_version()
         self.publish(later)
-        self.assertEqual(sorted(self.remote_tags()), ["v0.2.0", "v0.3.0"])
+        self.assertEqual(self.remote_main(), later)
+        self.assertEqual(self.remote_tags(), {"v0.2.0": self.expected_tag(self.tip, "0.2.0")})
 
     def test_tag_created_by_someone_else_pushes_nothing(self):
         self.publish()
@@ -501,6 +424,7 @@ class OwnTags(Publication):
 
     def test_tag_of_the_command_moved_since_pushes_nothing(self):
         self.publish()
+        self.lay_own_tag(self.tip, "0.2.0")
         self.git(self.remote, "tag", "-f", "-a", "-m", "v0.2.0", "v0.2.0", self.base)
         later = self.next_version()
         self.expect(self.run_push(later), 95, "v0.2.0")
@@ -522,8 +446,9 @@ class OwnTags(Publication):
 class Suites(Publication):
     def test_suite_removed_from_the_guide_still_runs_and_refuses(self):
         self.lay(command="echo labels red; exit 1")
-        tip = self.commit({"docs/setup.md": guide("sh tests/other/run.sh"), "tests/other/run.sh": "echo ok\n"})
-        self.review(tip, self.base)
+        tip = self.commit({"docs/setup.md": guide("sh tests/other/run.sh"), "tests/other/run.sh": "echo ok\n",
+                           "tests/unit/cases.txt": "one more\n"})   # the range touches the suite that leaves the guide
+        self.review(tip, self.base, reviewer="Argus")   # only its red result can refuse
         self.refused_before_push("labels red", commit=tip)
 
     def test_suite_added_by_the_version_runs_without_a_new_laying(self):
@@ -563,28 +488,15 @@ class LoosenedTests(Publication):
 
 class SecondCall(Publication):
     def test_cut_after_the_push_of_main_completes_without_pushing_main_again(self):
-        blocker = self.tmp / "versions"
-        blocker.write_text("in the way", encoding="utf-8")
         self.git(self.repo, "update-ref", "refs/heads/release", self.tip)
         self.git(self.repo, "reset", "--quiet", "--hard", self.base)
+        self.git(self.repo, "checkout", "--quiet", "-b", "feat/labels")   # the local main cannot be moved
         self.publish(None, 99)
-        blocker.unlink()
+        self.git(self.repo, "checkout", "--quiet", "main")
         self.publish()
         self.assertEqual(len(self.main_pushes()), 1)
-        self.assertTrue(self.installed_version(self.tip).is_dir())
-        self.assertEqual(list(self.remote_tags()), [self.tag])
-        self.assertEqual(list(self.releases()), [self.tag])
         self.assertEqual(self.git(self.repo, "rev-parse", "main"), self.tip)
-
-    def test_cut_after_the_tag_keeps_the_tag_and_does_the_rest(self):
-        self.change_world(gh="no create")
-        self.publish(None, 99)
-        before = self.remote_tags()
-        self.change_world(gh="ok")
-        self.publish()
-        self.assertEqual(self.remote_tags(), before)
-        self.assertEqual(list(self.releases()), [self.tag])
-        self.assertEqual(len([c for c in self.calls("git", "push") if c["argv"][-1].endswith(f"refs/tags/{self.tag}")]), 1)
+        self.nothing_after_main(self.tip)
 
     def test_everything_already_done_says_so_and_changes_nothing(self):
         self.publish()
@@ -592,7 +504,7 @@ class SecondCall(Publication):
         done = self.publish()
         self.assertIn("already", done.all)
         self.assertEqual(len(self.calls("git", "push")), pushes)
-        self.assertEqual(len([c for c in self.calls("gh") if "create" in c["argv"]]), 1)
+        self.nothing_after_main(self.tip)
 
 
 class LaidSettings(Publication):

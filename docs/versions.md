@@ -2,6 +2,23 @@
 
 The commit that writes the number in `VERSION` is the version: a project names it by its identifier.
 
+## Version 2.3.0
+
+A session can push a reviewed branch of any private repository, with the project's own suites and protections. A push command laid from 2.2.0 must be laid again, with new settings.
+
+1. **Push from a session.** `push_workshop.py` pushes one reviewed commit to `main` of any private repository, then moves the local `main` forward. It no longer makes a tag, a release page or an installed version (see the [guide](setup.md#push-a-reviewed-branch-from-a-session)).
+2. **Which suites.** A push runs the suites the change calls for, plus those your settings require (`required_suites`, `floor`, `selector`, `guide_section`); when in doubt, all of them. A red `main` takes only a push that repairs it.
+3. **Your protections.** The section `push` of `workshop.json` holds refusal checks and a database pass. Removing or weakening one needs a review by Argus.
+4. **Local trial.** `--local-trial` tries the command against a bare repository of the same machine, without a key.
+5. **Launcher.** `run_suites.sh` takes `--database`, and the settings `removed_variables`, `data_checks` and `first_suites`.
+6. **Check of main.** `after_push.py check` records its runs with the trigger `check`.
+7. **Installed versions.** `install_version.py` now compares a version already installed, and refuses it when it differs.
+
+What to know when changing version:
+
+- Do not run `settings_assemble.py --write` on an existing installation before 2.4.0: it can remove deny rules without saying so.
+- Lay the push command again in a new folder, activate it and run `--check`. The setting `installed_versions` is gone, and the commands of a guide section run only if `guide_section` names it.
+
 ## Version 2.2.0
 
 The delivered ticket triage skill tells bugs from improvements. The test engine records its runs. Some exit codes change even without a new setting: a pass during which a commit is made ends with code 2 instead of 0 (item 14), an unknown `RUN_SUITES_TRIGGER` is refused (item 13), and both publication tools refuse a wrong `VERSION`.
@@ -49,7 +66,7 @@ The version delivers document models and requires Python 3.15; a session publish
 1. **Models.** The version delivers a model of each document the settings name, of `workshop.json` and of the cited sections of `CLAUDE.md` (folder `models/`).
 2. **New options** of `install_sheets.py`: `--models` lists what is missing, `--lay settings|documents|instructions` copies the missing models and never touches an existing file (see the [guide](setup.md#the-documents-the-settings-name)). Exit code 4: `--lay instructions` refused inside a session.
 3. **Orchestration document.** It now holds sections 12, 13, 14, 17 and 19. A project that kept the short file of 2.0.2 replaces it by hand.
-4. **Publication from a session.** `push_workshop.py <full commit>` does five things: push of `main`, installed version, tag `v<VERSION>`, release page, fast-forward of the local `main`. A second call does only what is missing. It serves the private workshop repository only and refuses a public one. The limit per day is gone. The command works only once the author has laid and enabled it (see the [guide](setup.md#push-oarcrew-from-a-session)).
+4. **Publication from a session.** `push_workshop.py <full commit>` does five things: push of `main`, installed version, tag `v<VERSION>`, release page, fast-forward of the local `main`. A second call does only what is missing. It serves the private workshop repository only and refuses a public one. The limit per day is gone. The command works only once the author has laid and enabled it (see the [guide](setup.md#push-a-reviewed-branch-from-a-session)).
 5. **One write key.** The new `workshop_key.py`, run by the author, creates the one write key of the private repository and checks that it opens this repository and no other.
 6. **What the author launches.** Each step file launched in a terminal writes one line in `launches.tsv`; a command given without one is written with `author_measures.py record`. The morning measure counts these lines under `launches`; `gestures` now always answers `unknown`.
 7. **Rules.** A0, A6, B1 and C1 say that the publication command of the workshop repository pushes and tags from a session, and that frozen copies and machine settings stay with the author.

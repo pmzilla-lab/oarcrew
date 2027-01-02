@@ -4,13 +4,14 @@
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import invented_settings  # noqa: E402
 
@@ -165,7 +166,7 @@ class InstalledVersion(Bench):
     def test_installed_version_finds_no_settings_and_the_tool_of_the_project_does(self):
         self.addCleanup(make_writable, self.tmp)
         workshop = self.tmp / "workshop"
-        shutil.copytree(invented_settings.WORKSHOP / "tools", workshop / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+        copy_tracked(invented_settings.WORKSHOP / "tools", workshop / "tools")
 
         def run(*command):
             result = subprocess.run([str(word) for word in command], capture_output=True, text=True, cwd=str(workshop), env=environment(self.tmp), timeout=120)

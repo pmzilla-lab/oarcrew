@@ -20,7 +20,7 @@ Oarcrew is a way of working with Claude Code, and the tools that support it. You
 
 Words used below:
 
-- **Push envelope**: a program you write, the only way a session may push; Oarcrew delivers none.
+- **Push envelope**: the program that is the only way a session may push. You write it, or, for a private repository, you lay [`push_workshop`](#push-a-reviewed-branch-from-a-session).
 - **Sensitive path**: a part of your project whose change Argus reviews before the push; you list them.
 - **Protective suites**: tests run at every push.
 - **Suite selector**: your script that picks the tests a change needs.
@@ -37,7 +37,7 @@ Words used below:
 
 **What it does not do**
 
-- It does not adapt the models to your project: it delivers a model of each document the settings name, of `workshop.json` and of the cited sections of `CLAUDE.md`, copies the missing ones when you ask, and never overwrites a file you have. It does not write your test command, your ticket commands or your push tool (see [What you cannot do without writing files](#what-you-cannot-do-without-writing-files)).
+- It does not adapt the models to your project: it delivers a model of each document the settings name, of `workshop.json` and of the cited sections of `CLAUDE.md`, copies the missing ones when you ask, and never overwrites a file you have. It does not write your test command or your ticket commands, and its only push tool, [`push_workshop`](#push-a-reviewed-branch-from-a-session), serves a private repository (see [What you cannot do without writing files](#what-you-cannot-do-without-writing-files)).
 - It does not schedule anything. A night run or a scheduled departure starts from a task that you schedule.
 - It does not replace your judgement on objectives, real data, secrets or publication.
 - Its guards protect against errors and accidents, not against a malicious session or agent.
@@ -124,7 +124,7 @@ Themis writes the file of questions, and Iris the morning report, in the languag
 
 | Mechanism | What it does | What it avoids | What you bring |
 |---|---|---|---|
-| Checks before a push | Your tests for what the change touches, the protective suites, and Argus on a sensitive path | A broken or unreviewed change on main | A suites command that runs before a push, a suite selector, a list of protective suites (or `"none"`), a review converter and your own list of sensitive paths (no setting holds it) |
+| Checks before a push | Your tests for what the change touches, the protective suites, and Argus on a sensitive path | A broken or unreviewed change on main | A suites command that runs before a push, a suite selector, a list of protective suites (or `"none"`), a review converter and your own list of sensitive paths (for `push_workshop`, its setting `protected_files`) |
 | Test launcher `run_suites.sh` | Runs your declared suites; a suite that prints nothing is red | A green that tested nothing and said nothing | Your suites and a script that counts ([models](#run-your-projects-tests)) |
 | Dry run of a script (`simulation_geste.py`) | Tries a script before you launch it | A script that does something else than announced | Its settings ([Simulating a gesture](#simulating-a-gesture-and-assembling-the-settings)) |
 | Night pass | The whole suite on main, apart from the push; reds go to the morning report | Waiting for the whole suite before each push | The task that runs it; Oarcrew gives the [night tools](#the-night-tools) that date and report it |
@@ -173,7 +173,7 @@ Installing, laying the models and rendering is not enough. Some things a new pro
 | `/next`, `/start`, `/batch`, `/close` | A tracker command, a queue reader and the queue settings; `/start` and `/batch` also need a worktree script. Without them these commands stop at once. `/close` also asks for a suite named `build_edition` |
 | Agents that may close work and have it pushed | A suites command, a suite selector, a list of protective suites (`limits.protective_suites`, or `"none"`), an identifier scan and a review converter. While one is missing, the control counts as not passed: the agents say so, and do not push, publish or close |
 | Janus pushing | A push envelope, and everything in the row above. Without an envelope the push is yours |
-| A review by Argus before a push | The list of your sensitive paths. No setting holds it and Oarcrew delivers none: write it in your copy of the process rules and apply it in your push envelope |
+| A review by Argus before a push | The list of your sensitive paths. Oarcrew delivers none of yours: write it in your copy of the process rules and apply it in your push envelope (`protected_files` for `push_workshop`) |
 | The decisions kept for you to reread | A folder outside the repository for the decision register and the file of questions. No setting names it: tell your session where it is |
 | A security opinion from Argus | A quarantined copy of the security audit method ([The sheet settings](#the-sheet-settings)) |
 
@@ -371,7 +371,7 @@ From the root of your project, where `<version>` is the folder of the installed 
 
     /bin/bash <version>/tools/run_suites.sh
 
-Without a name, all the suites start, in series, in the declared order (several at once: `launcher.parallel`, [below](#suites-at-once)). To run only some: `/bin/bash <version>/tools/run_suites.sh unit`. There is no option.
+Without a name, all the suites start, in series, in the declared order (several at once: `launcher.parallel`, [below](#suites-at-once)). To run only some: `/bin/bash <version>/tools/run_suites.sh unit`. The one option, `--database`, comes first: it keeps the [removed variables](#before-the-suites) and runs one suite at a time.
 
 ### 4. Read the result
 
@@ -390,7 +390,7 @@ The line of a suite says "(shell)" and "1 tests" whatever the language: the laun
 
 A suite is red if its folder is missing or contains no file, if the command cannot be found or fails, if it exceeds its time limit, or if it exits with 0 without printing anything.
 
-The launcher removes no environment variable of yours: if your tests touch a database, check before running that it is a test database. It reads then removes `RUN_SUITES_TRIGGER`, `RUN_SUITES_BRANCH` and `RUN_SUITES_TICKET`, which a caller gives for the record.
+The launcher removes only the variables that you list in [`removed_variables`](#before-the-suites): if your tests touch a database, check before running that it is a test database. It also reads then removes `RUN_SUITES_TRIGGER`, `RUN_SUITES_BRANCH` and `RUN_SUITES_TICKET`, which a caller gives for the record.
 
 ### Before the suites
 
@@ -401,11 +401,14 @@ These settings of `launcher` are all optional. A command is one line, run from t
 | `needs` | `{"<name>": "<command>"}`: code 0 means present. A suite names what it needs in its field `needs`, a list of these names | no need can be named |
 | `launch_checks` | same form: code 0 means the run may start, for example a review mark | nothing is checked at launch |
 | `launch_check_seconds` | `{"<name of a launch check>": <whole seconds, 1 or more>}`: the time limit of that check | 10 s for each |
+| `data_checks` | a list of names of `launch_checks` that are tried at every launch, named suites included: use it for what protects real data | each launch check is tried only on a full pass or a run for a push |
 | `user_gestures` | same form: code 0 means no gesture of the user will be needed after this pass | nothing is announced |
-| `heavy_lock` | folder, full path or `~/`, the same for every project of the machine: one full pass at a time (`rhythm.heavy_computations` places, 1 by default). `~/` follows the `HOME` of the run: where a push runs the suites with a throwaway `HOME` (`push_workshop.py`), write the full path | no lock |
+| `removed_variables` | a list of names of environment variables, absent from every command of the project (checks, needs and suites), unless the run starts with `--database` | none is removed |
+| `first_suites` | a list of suite names that run before all the others, one at a time, in the order of this list | no suite is first |
+| `heavy_lock` | folder, full path or `~/`, the same for every project of the machine: one full pass at a time (`rhythm.heavy_computations` places, 1 by default). `~/` follows the `HOME` of the run; `push_workshop.py`, which runs the suites with a throwaway `HOME`, reads it as the home of the account | no lock |
 | `overrun_factor` | number above 1: how many times its usual duration a suite may last before it is flagged | 1.5 |
 
-Launch checks and gestures apply to a full pass and to every run made for a push, even of some suites: **the command of your project before a push gives `RUN_SUITES_TRIGGER=push`** (the values are `session`, `push`, `night`, `author`; another one is refused). A check that does not exit 0 starts no suite; keep the same check in the suite that makes it today. A gesture only announces. A need that is absent sets aside the suites that name it and the others run: without a red, the pass then ends `INCOMPLET`, never green. One start says every refusal, absent need and gesture in one block.
+Launch checks and gestures apply to a full pass and to every run made for a push, even of some suites: **the command of your project before a push gives `RUN_SUITES_TRIGGER=push`** (the values are `session`, `push`, `night`, `author`, `check`; another one is refused). The `data_checks` apply to every other run too. A check that does not exit 0 starts no suite; keep the same check in the suite that makes it today. A gesture only announces. A need that is absent sets aside the suites that name it and the others run: without a red, the pass then ends `INCOMPLET`, never green. One start says every refusal, absent need and gesture in one block.
 
 `push_workshop.py` also runs the suites from a temporary copy: for its record, write `launcher.records` as a full path (with `~/` or `folders.workshop` alone under `~/`, the record goes to the throwaway `HOME` and is deleted) and set `launcher.project` (without it, the record is filed under `suites`).
 
@@ -415,7 +418,7 @@ A session may launch the full pass. No suite of a pass may be a reserved command
 
 ### Suites at once
 
-`launcher.parallel` is the number of suites that run at once, a whole number, 1 or more (1 when absent). Above 1, a suite that must not overlap another sets `"serial": true` (`false` when absent): it runs alone, after the others, in the declared order. At 1, every suite already runs alone and in the declared order, so `serial` changes nothing. Lines are still shown in the declared order.
+`launcher.parallel` is the number of suites that run at once, a whole number, 1 or more (1 when absent). Above 1, a suite that must not overlap another sets `"serial": true` (`false` when absent): it runs alone, after the others, in the declared order. The `first_suites` run before everything, one at a time. At 1, every suite already runs alone and in the declared order, so `serial` changes nothing. Lines are still shown in the declared order, the first suites ahead.
 
 ### 5. The record of the runs
 
@@ -539,7 +542,7 @@ The first recorded call that carries a new `--pass` creates it, whatever that ca
 | `--silent` | seconds without output before a timeout | no |
 | `--file-times` | full path of the file the recorder of test files wrote (`TEST_RECORDER_OUT`). Gives the time of each test file, the interpreter and, at a timeout, the test in progress | no |
 | `--output` | file that holds the full output of the suite. Read for the cause, the failed tests and the counts; copied only when the suite is red | no, but without it most causes are `unknown` |
-| `--trigger` | `session`, `push`, `night`, `author` | no |
+| `--trigger` | `session`, `push`, `night`, `author`, `check` | no |
 | `--ticket`, `--branch` | ticket; branch when the tree is on none | no |
 | `--waited` | on a call about the pass, seconds it waited for its place before starting; 0 when it did not wait. Only for a launcher that has a lock | no |
 | `--not-recorded` | on the closing of a pass, rows you know were lost | no |
@@ -1339,7 +1342,7 @@ Add to `workshop.json` (the commands are invented):
 `ci/check_text.py` stands for your own check ([`text_check`](#the-life-of-a-ticket)). Without the section `ticket_life`, or without one of its two commands, no ticket is written and one line names the missing setting; the worktree is still removed for the other reasons, with its tag.
 
 - **Push file**: copy `modele-geste.zsh` and replace its line `sortir 0` with the content of `etapes/corps-poussee.zsh`, with the folder (`REPO`), the branch (`BR`), the reviewed commit in 40 characters (`TIP`) and the ticket key (`TICKET`). Only that commit is pushed: a commit added afterwards stays on its branch, and the worktree then stays. Do not take this body into a body with a list of steps (`STEPS`): its traps return "code=0; exit 0", and the interruption of a step played afterwards would end with "code 0 (OK)". `main_ref` must be a branch of a declared remote (`refs/remotes/<remote>/<branch>`), otherwise nothing is pushed.
-- **The push is a gesture of the author**: `after_push.py push` refuses inside a session (variable `CLAUDECODE` set, whatever its value), code 1, nothing is pushed. No session pushes, except through the publication command of the private workshop repository, which refuses a public one ([Push Oarcrew from a session](#push-oarcrew-from-a-session); [orchestration](process/orchestration.md), rule B1 of the [rules](process/rules.md)): it is you who launch the push file.
+- **The push is a gesture of the author**: `after_push.py push` refuses inside a session (variable `CLAUDECODE` set, whatever its value), code 1, nothing is pushed. No session pushes, except through the publication command of the private workshop repository, which refuses a public one ([Push Oarcrew from a session](#push-a-reviewed-branch-from-a-session); [orchestration](process/orchestration.md), rule B1 of the [rules](process/rules.md)): it is you who launch the push file.
 - **Review**: the simulation checks the review on `BR` and `TIP` with the settings of `simulation_geste` (it compares with the local branch `main`). Without them, it is red.
 - **File ready**: `python3 -I tools/after_push.py ready --ticket <key> --step <file>` refuses a file without `BR` or `TIP`, or of another ticket key; otherwise it runs the simulation and, only if it is green, puts the ticket in Waiting (`ask`, with the name of the push file). `simulation_geste.py` is needed beside the tool.
 - **After the push**: `done --branch <branch> --ticket <key> --from <commit> --to <commit>` (the body of the push file fills both ends). Nothing is done if `--to` is not in `main_ref`. `--gesture-left` puts `--ticket` in Waiting, with the text of `--gesture-file` if given; in the push file, set `GESTURE_LEFT=1` and `GESTURE_FILE`. A failure gives a warning line and the code stays 0.
@@ -1352,8 +1355,8 @@ The check runs `suites_command` on the commit that `main_ref` names at that mome
     python3 -I tools/after_push.py check [--wait <minutes>] [--again]
     python3 -I tools/after_push.py state
 
-- **When.** The setting `after_push.check`: `"each"` (when absent), `done` starts the check after each push; `"grouped"`, `done` starts nothing and one `check` takes every push made since. A night task may call `check` in both cases, with `RUN_SUITES_TRIGGER=night` (without it, the trigger is `push`).
-- **Codes of `check`.** 0 main is green, 1 main is red, 2 nothing proven (incomplete, interrupted, setting absent, wrong argument), 75 the place is taken. `--wait` tries a taken place again every minute. No suite starts on the last green commit, whose tickets are told again, nor on the last red one without `--again`.
+- **When.** The setting `after_push.check`: `"each"` (when absent), `done` starts the check after each push; `"grouped"`, `done` starts nothing and one `check` takes every push made since. A night task may call `check` in both cases, with `RUN_SUITES_TRIGGER=night` (without it, the trigger is `check`).
+- **Codes of `check`.** 0 main is green, 1 main is red, 2 nothing proven (incomplete, interrupted, setting absent, wrong argument), 75 the place is taken. `--wait` tries a taken place again every minute. Without `--again`, no suite starts on the last green commit, whose tickets are told again, nor on the last red one.
 - **A red.** The commit is kept in `refs/after-push/last-red`, and each red suite gets one line: its cause and, as candidates, the commits since its last green run in the record of test runs (ten at most), with their ticket keys. A candidate is a commit to look at, not a proof. It needs `test_runs.py` beside `after_push.py`, and a record (`launcher.records`); without them the candidates are the commits since the last green commit.
 - **`state`** says whether main is green, red or not checked, since when this machine saw it move without a check, and the last green commit; it runs no suite, uses no network and writes nothing. The program or agent that writes your morning report calls it and reports its lines in your language.
 
@@ -1443,56 +1446,130 @@ The result file holds `commit`, `edition` (the fingerprint `publish_release.py` 
 
 To count the trial in a green pass, add a phase to `proof_phases` in `night_settings.json` (`trial`, for one). Your recurring pass calls the tool, writes in its report `phase trial : verte` on code 0 and `phase trial : rouge` otherwise, and carries a code other than 0 into its own code (see "The night tools").
 
-## Push Oarcrew from a session
+## Push a reviewed branch from a session
 
-`tools/push_workshop.py` publishes one reviewed commit of the private workshop repository from a session, without a forced push. It serves that repository only: a repository that can be read anonymously is refused (code 95). It needs Python 3.15: another version is refused before any network or push. It does five things, each skipped when already done: push of `main` (read back), installed version (compared with the commit), tag `v<VERSION>`, release page, fast-forward of the local `main`. A second call on the same commit does only what is missing. A release page already there that is a draft, or has another title or other notes, gets one warning line before the publication (`--check` too); the page is left as it is and the exit code does not change. Besides `main`, the remote holds only branches `version-<number>` known to `workshop_repository`, tags the command made itself (same object as recomputed, on the published commit or an ancestor whose `VERSION` is the tag name), and the tags of `admitted_tags` that `workshop_repository` holds on the same object. Anything else makes it refuse (code 95), and the message names the reference. It never changes, moves or deletes a reference. **It works only once the author has enabled it.** It does not protect against a malicious session, which runs under the same account.
+`tools/push_workshop.py` pushes one reviewed commit of a branch to `main` of a private repository from a session, then moves the local `main` forward, fast-forward only. Nothing is ever forced, moved or deleted, and no tag, release page or installed version is made. It serves any project: it runs from a folder that the author lays, and every value comes from the settings of that folder and from the project's `workshop.json`. It needs Python 3.15. **It works only once the author has enabled it.** It does not protect against a malicious session, which runs under the same account.
 
-A session has two forms: `python3 -I -B <folder>/push_workshop.py <full commit>`, and the same with `--check` (rehearses, changes nothing). There is no limit per day.
+A session has these forms, with a full commit of 40 characters; there is no limit per day:
+
+    python3.15 -I -B <folder>/push_workshop.py <full commit>
+    python3.15 -I -B <folder>/push_workshop.py --check <full commit>
+
+`--check` runs every check, the suites included, and a push rehearsal, says what would happen to the local `main`, and changes nothing on the remote. As long as the log of the folder carries no successful `--check` or earlier push, a push is refused. A second call on a commit that `main` already holds pushes nothing and does only what is missing; when the log of the folder says that it pushed the commit, a red `main` is not looked at.
 
 | Code | Meaning |
 |---|---|
-| 0 | the five effects are in place |
+| 0 | `main` holds the commit and the local `main` is on it (with `--check`: every check passed, nothing pushed) |
+| 75 | another full run holds the place: no suite was started |
 | 94, 95, 96, 97 | push refused, condition missing, argument, fingerprint or tool: nothing pushed |
-| 98 | `main` possibly pushed, to be checked; no later effect tried |
-| 99 | `main` published, a later effect is missing: call again |
+| 98 | `main` possibly pushed, to be checked; nothing later is tried |
+| 99 | `main` pushed, the local `main` is missing: call again |
 
-**Laying, by the author**, from a published version; the folder must not exist:
+### What a push does, in order
 
-    python3 -I -B tools/push_install.py lay <folder> --settings reglages.json --suites workshop.json --hook pre-push --known-hosts known_hosts --control <each file of the search tool and of free_command>
-    python3 -I -B tools/push_install.py activate <folder> --review revue.md
+1. **Before the suites.** A passing review names the commit ([the review](#the-review)); the log is readable; it is not a quiet hour and `free_command`, when set, returns 0. The commit is on a local branch other than `main`, and the worktree of that branch has no modified or staged tracked file (neither is asked of a commit that the remote `main` already holds).
+2. **Which suites** ([below](#which-suites-a-push-runs)), then the refusal checks of the project, then the suites, on a fresh copy of the commit: only what Git tracks is there, `HOME` and `TMPDIR` are throwaway, `PATH` is `suite_path`, `PUSH_BASE` and `refs/push/base` name the reviewed base. A red, an incomplete result or a run over `suites_time_limit` pushes nothing.
+3. **After the suites**, on another fresh copy: when `main` or the commit holds `VERSION`, it is the number of the newest entry of `docs/versions.md` ([the version](#the-version-a-release-carries)); the commit holds the `required_files`; the reviewed base is the remote `main` and an ancestor of the commit; the range holds no merge commit, no author or committer address other than `masked_address`, no refused commit and no commit whose review did not pass; the [protected changes](#changes-that-need-argus) have their review; every test the range loosens (`tools/loosened_tests.py`) is named in a review of the commit; `scan_command` finds no name or secret; the repository is proven private.
+4. **The push.** A copy of the remote `main` is saved as a bundle in `copies_folder` and read back. The remote `main` is read again, the push goes through the `pre-push` hook of the folder, and `main` is read back.
+5. **After the push**: `after_push_command`, when set, once for the commit, from `workshop_repository`, with the branch and the commit as its last two arguments. Its failure is a warning and changes no code. Then the local `main` of `workshop_repository` moves forward, with the hooks of that folder.
 
-No value has a default. The settings:
+Besides `main`, the remote may hold only branches `version-<number>` known to `workshop_repository`, annotated tags `v<x.y.z>` of the form the command recomputes, on the commit or an ancestor of it whose `VERSION` is the tag name, and the tags of `admitted_tags` that `workshop_repository` holds on the same object. Anything else makes it refuse (code 95), and the message names the reference.
+
+### Laying the command
+
+The author does it, outside a session, from a published version; the folder must not exist:
+
+    python3.15 -I -B tools/push_install.py lay <folder> --settings reglages.json --suites workshop.json --hook pre-push --known-hosts known_hosts --control <each file of the search tool and of free_command>
+    python3.15 -I -B tools/push_install.py activate <folder> --review revue.md
+
+`lay` copies the command and its modules into the folder, with your settings, a copy of your `workshop.json`, your `pre-push` hook (it has access to the key agent: keep it self-sufficient, running no file of the pushed commit) and the pinned host keys, and records the fingerprint of every file: a changed or added file is refused (code 97). `activate` asks for a passing review that names the commit of the repository whose files are the installed ones. To change a setting, lay a new folder, activate it and run `--check`.
+
+No repository, path or command has a default. Settings of the folder:
 
 | Setting | Content |
 |---|---|
 | `active` | `false` at laying; `activate` sets it to `true` |
 | `remote_url`, `anonymous_url`, `control_url` | SSH address of the repository; the same repository, same host, in `https://`, whose anonymous reading must be refused for lack of access; that of a public repository, which must succeed |
-| `workshop_repository`, `reviews_folder`, `copies_folder` | repository the commit comes from, whose local `main` is moved forward; folder of the reviews; folder of the copies, outside the repository |
-| `installed_versions` | folder of the installed versions, absolute |
-| `masked_address`, `refused_commits` | only admitted address; refused commits ("label identifier", full identifier) |
-| `admitted_tags` | optional: tags admitted on the remote, `{"v1.0.0": "<full identifier>"}`, the identifier given by `git rev-parse refs/tags/v1.0.0` (annotated tag: the tag object). The publication compares the declared object, not its commit, and a tag made by hand needs this declaration even on the right commit: before declaring it, check that the commit `git rev-parse 'v1.0.0^{commit}'` gives is the published one. A change requires a new laying in a new folder, then `activate` and `--check` |
-| `quiet_hours` | optional, `{"from": "HH:MM", "to": "HH:MM"}`: nothing is published then |
-| `free_command` | optional command that returns 0 when the machine is free; fingerprinted like `scan_command`. Absent: "machine not checked" |
-| `required_files` | optional list of files the commit must hold |
+| `workshop_repository`, `reviews_folder`, `copies_folder` | clone the commit comes from, whose local `main` is moved forward; folder of the reviews; folder of the copies before push, outside the repository |
+| `masked_address`, `refused_commits` | only admitted address; list of refused commits ("label identifier", full identifier), `[]` for none |
 | `keychain_service` | Keychain entry, which contains the private key encoded in base64 |
-| `suite_path`, `suites_time_limit` | `PATH` of the suites; total time limit in seconds |
+| `suite_path`, `suites_time_limit` | `PATH` of the suites; time limit of a call of the launcher, in seconds |
 | `scan_command`, `scan_environment` | command that searches for names and secrets (it receives `<commit> --repo <folder> --json`) and its variables. Each element is a simple option (`-I`, `--strict`) or an absolute, real path (no link), named by `--control` |
-| `programs` | absolute paths of `git`, `security`, `ssh`, `ssh_agent`, `ssh_add`, `gh` (and `ssh_keygen` for the key script) |
+| `programs` | absolute paths of `git`, `security`, `ssh`, `ssh_agent`, `ssh_add` (and `gh`, `ssh_keygen` for the key script) |
+| `required_suites` | optional: path, in the repository, of a file of `main` that names one suite per line, run at every push |
+| `floor` | optional: `{"list": "<path>", "tool": "<path>"}`, both read on `main` (see below) |
+| `selector` | optional: a `/bin/sh` command that names the suites of the change (see below) |
+| `guide_section` | optional: title of a section of `docs/setup.md` whose commands are suites too (see below) |
+| `protected_files` | optional: paths added to the built-in list of files that need Argus; a folder covers all it holds |
+| `required_files` | optional list of files the commit must hold |
+| `after_push_command` | optional list: an absolute program and its first arguments |
+| `command_time_limit` | optional, seconds, for the selector, the floor tool, each refusal check, the database commands and `after_push_command`; without it, `suites_time_limit` |
+| `quiet_hours` | optional, `{"from": "HH:MM", "to": "HH:MM"}`: nothing is pushed then |
+| `free_command` | optional command that returns 0 when the machine is free; fingerprinted like `scan_command`. Absent: "machine not checked" |
+| `admitted_tags` | optional: tags admitted on the remote, of any name (a release or not), `{"v1.0.0": "<full identifier>"}`, the identifier given by `git rev-parse refs/tags/v1.0.0` (annotated tag: the tag object). The command compares the declared object, not its commit, and a tag made by hand needs this declaration even on the right commit: before declaring it, check that the commit `git rev-parse 'v1.0.0^{commit}'` gives is the pushed one. A change requires a new laying in a new folder, then `activate` and `--check` |
 
-**Suites.** The laid list is a floor: it runs, plus every command of the section "Test Oarcrew itself" of this guide at the commit that the list does not hold word for word. A suite leaves the list only by a new laying.
+### The settings of the project
 
-The review carries a line `revue : <name> ; sha=<commit> ; base=<remote main> ; verdict=passe ; bloquants=0`. It is the only form that passes, for the range as for the activation. Any other "revue : " line that names this commit blocks it. Every test the range loosens (`tools/loosened_tests.py`) must be named in a review of the commit. A session can write the review: the command proves that it names the right commit, not its author.
+The suites and the protections come from `workshop.json`. The launcher settings are those of the laid copy, or of the commit when the laid copy cannot be read; suites and `needs` declared by the commit are added or replace those of the same name, and its `first_suites` wins. The data protections (`launch_checks`, `data_checks`, `removed_variables`, `launch_check_seconds`) and the section `push` are read in the `workshop.json` of the reviewed base, or in the laid copy when `main` tracks none: a branch cannot remove them. Only the suites of `push.database_pass` are those of `main` and of the commit together.
 
-**Order of putting into service**: lay, enable, run `--check`, then only publish. As long as the log does not carry a successful `--check`, the first push is refused.
+For its record of the runs, write `launcher.records` as a full path and set `launcher.project`; `launcher.heavy_lock` may begin with `~/`: the push reads it as the home of the account.
 
-**Two accesses, never mixed.** The key of the repository is loaded only after the suites, to read the remote, unloaded during the local checks and the installation, then loaded again for each push; the agent keeps it no more than 600 s. The `gh` login of the account serves the release page only. The laid `pre-push` hook has access to the agent: it is self-sufficient and runs no file of the pushed commit.
+```json
+{"push": {
+  "refusal_checks": {"dates": {"command": "sh ci/check_dates.sh", "files": ["ci/check_dates.sh"], "returns_to_user": 3}},
+  "database_pass": {"suites": ["stored"], "start": "sh ci/db_up.sh", "stop": "sh ci/db_down.sh"}
+}}
+```
 
-**The key** is created once by the author, in their Terminal, never in a session. `--other` is the SSH address of another existing repository on the same host, which the key must not open: the script checks with your `gh` login that it exists, and otherwise stops with nothing created.
+- `refusal_checks`: before the selector and any suite, each `command` runs in a folder that holds only its `files`, as they are on the reviewed base, with `PUSH_COPY` naming the copy of the commit. Any code other than 0, or a time limit passed, refuses the push and shows the last lines; the code of `returns_to_user` says that a gesture of yours is needed.
+- `database_pass`: the picked suites it names run after the others, with `run_suites.sh --database`, so one at a time and with the `removed_variables` kept. `start` runs before (what it leaves running stays) and `stop` after, even on a red. A skipped test in that pass refuses the push.
+
+### Which suites a push runs
+
+The suites named by these rules, all added together:
+
+- `launcher.first_suites`.
+- `required_suites`: every name of the file of `main`, and any other suite declared on the same folder.
+- `floor`: the names that `floor.tool`, a Python script of `main` run in the copy, prints among those of `floor.list`. When that cannot be computed (no tool, a failure, no name, a name outside the list), the whole list runs.
+- `selector`, run in the copy: one declared suite name per line, with code 0 or 3. Any other code, a time limit passed, no name or a name that is not declared: every suite runs.
+- Without `selector`, the suites the range touches: those whose folder holds a changed file, or holds a file that names it (its path or bare name, as a whole file name). The suites that run anyway are counted by their folder only. A changed file that no suite covers, or an unreadable range: every suite runs. A suite without a folder always runs.
+- `guide_section` adds one suite per indented command of that section of `docs/setup.md` that is not declared word for word; each command names its folder under `tests/`.
+
+A list of `main` (`required_suites`, `floor.list`) that is absent, empty, unreadable or names an undeclared suite refuses the push.
+
+**A red `main`.** The command reads the references of [the check of main](#the-check-of-main) in `workshop_repository`, and its record of runs. The red verdicts read are the checks recorded as `check` or `night`, and, on the commit of the red reference, the one of `after_push.py done`. They are read again just before the push, which is refused if they name a suite that was not played. When `main` is red, its red suites are added and must be green in this push: the push that repairs passes, any other is refused ("main is red"). When the red suites are not known, every suite runs; a red suite that is not declared refuses. When `workshop_repository` sets `ticket_life.suites_command` and no check has given a verdict, the push is refused: run `after_push.py check`. For a project whose suites are the commands of its guide, that command can be `python3.15 -I -B tools/guide_suites.py`, which plays the section "Test Oarcrew itself" in the worktree of the checked commit, with the other launcher settings of the main clone.
+
+### The review
+
+The command reads every `.md` file of `reviews_folder`. A line passes in this form only, with both commits in full:
+
+    revue : <name> ; sha=<commit> ; base=<remote main> ; verdict=passe ; bloquants=0
+
+Any other "revue : " line that names this commit, even shortened or as `sommet=`, blocks it, and so does a base that is not the remote `main`. A session can write the review: the command proves that it names the right commit, not its author.
+
+#### Changes that need Argus
+
+A line with `reviewer=Argus` at its end is needed when the range removes or changes a refusal check or the database pass of the `push` section (adding one stays free), and when it changes a protected file (`.claude/`, `tools/hooks/`, `tools/etapes/`, the tools of the push, publication, test launch, names check, sheet install, settings assembly and script simulation with their tests, or `protected_files`), a file or folder that the command of a data check or of a refusal check names (a module in its dotted form included), `launcher.launch_checks`, `data_checks` or `removed_variables`; when it makes `required_suites` or `floor.list` shorter; or when a command leaves `guide_section`. When no tracked file or folder can be read from one of those commands, every range needs it.
+
+### A local trial
+
+For trials only, never by default: `remote_url` is the absolute path of a bare repository of the same machine. Lay with `--local-trial`, and call with it:
+
+    python3.15 -I -B tools/push_install.py lay <folder> --local-trial --settings reglages.json --suites workshop.json --hook pre-push --known-hosts known_hosts --control <each file of the search tool and of free_command>
+    python3.15 -I -B <folder>/push_workshop.py --check --local-trial <full commit>
+
+No key is read and no private repository is proven; every other check applies, and the folder is activated like any other. Without the option a local path is refused; with it, an SSH address is refused, and so is any other form of remote.
+
+### The access
+
+**The key** of the repository is read from the Keychain after the suites are over, handed to a private `ssh-agent` for 600 s at most, loaded only to read the remote and to push, and the agent is stopped on every exit. One exception: a commit that is on no branch, or not committed, makes the command read the remote before the suites, to see whether `main` holds it already.
+
+**Creating it.** The key is created once by the author, in their Terminal, never in a session. `--other` is the SSH address of another existing repository on the same host, which the key must not open: the script checks with your `gh` login that it exists, and otherwise stops with nothing created.
 
     python3 -I -B tools/workshop_key.py --dry-run --settings reglages.json --other <address of another repository> --known-hosts known_hosts
     python3 -I -B tools/workshop_key.py --settings reglages.json --other <address of another repository> --known-hosts known_hosts
 
-The script lists the keys of the repository and stops if one can write. Otherwise it creates one write key for this repository alone, stores it in the Keychain and checks by push rehearsals that it opens this repository and no other; a key that fails is withdrawn. A deny rule on reading it directly is to be laid in the Claude Code settings.
+The script lists the keys of the repository and stops if one can write. Otherwise it creates one write key for this repository alone, stores it in the Keychain and checks by push rehearsals that it opens this repository and no other; a key that fails is withdrawn, also when the run is interrupted (Ctrl-C, closed terminal, `kill`), and none of these cuts the withdrawal; if the key cannot be seen gone, the script prints the command that removes it. A deny rule on reading it directly is to be laid in the Claude Code settings.
 
 To withdraw the key (leak, end of use), one command; the publication command then pushes nothing:
 
@@ -1510,7 +1587,7 @@ The totals are kept in `release-answers.json`, in the folder of `folders.worksho
 
 ## The version a release carries
 
-`push_workshop.py` refuses (code 95) a commit whose `VERSION` is not the number of the newest entry of `docs/versions.md` (`## Version <number>`, with or without a text in parentheses). `publish_release.py` takes the optional setting `version_file`, a path of the built edition without `..` (for instance `VERSION`): that file must hold the number of the tag, without its `v`. Otherwise, or when the file is absent, `dry-run` ends with code 78 and a sending with code 13, with nothing sent. Without the setting, `dry-run` says that the version file was not checked.
+When `main` or the commit holds `VERSION`, `push_workshop.py` refuses (code 95) a commit whose `VERSION` is not the number of the newest entry of `docs/versions.md` (`## Version <number>`, with or without a text in parentheses). `publish_release.py` takes the optional setting `version_file`, a path of the built edition without `..` (for instance `VERSION`): that file must hold the number of the tag, without its `v`. Otherwise, or when the file is absent, `dry-run` ends with code 78 and a sending with code 13, with nothing sent. Without the setting, `dry-run` says that the version file was not checked.
 
 Before anything is sent, `publish` (and `depart`) play the rehearsal again and send nothing unless every pre-push guard is proven to have played: they end with code 78 when a guard of the private or public repository is not verified, with code 15 when a dry push is refused or fails, and with the code of the refusal when the preparation itself is refused. The public copy is checked again after the rehearsal. A version already sent, whose release remains, is not concerned.
 
@@ -1636,7 +1713,8 @@ Written limits:
 | `tools/suite_search.py` | search for the suites a change calls for (path or name, families, learned links, imports) and the heavy suites to defer (Python module) | all values through `configure()`, from an entry written by the project; no default value (list at the head of the module) |
 | `tools/third_party_skill_check.py` | read-only, offline check of a third-party skill: same files and same fingerprints as the tree of the upstream commit given by `git ls-tree -r`, in quarantine (`--quarantine`) then installed (`--skill-path`, `--installed`); set-aside files written in `set-aside.tsv`; codes 0 identical, 1 gap, 2 unusable reference or wrong usage; no file of the skill is run (quarantine folder described at the head of the tool). After an installation, the check is made on a fresh extraction of the commit (clone or `git archive`): a green on the folder that has just been copied proves nothing about the commit. `adapted.tsv` is read only with `--installer` (skill laid by an installer); a green names the files of the skill set aside and each adapted file | none |
 | `tools/suite_engine.sh` | engine that runs the test suites, loaded by a launcher (used by `run_suites.sh`) | `ENGINE_*` variables, `RETRAIT` list and `TACHES` (at least 1), set by the launcher; a suite that ran no test is red; a Python discovery suite runs through your `tools/file_times.py` when it has one (see [below](#per-file-test-durations)); the two groups of `ENGINE_COUNT_LINE` give numbers of 9 digits at most |
-| `tools/push_workshop.py`, `tools/push_install.py` | publication of a reviewed commit of the private repository (main, installed version, tag, release page, local main), and laying of the command by the author (see "Push Oarcrew from a session") | `settings.json` of the laid folder; no default value |
+| `tools/push_workshop.py`, `tools/push_install.py` | push of a reviewed commit of a branch to `main` from a session, then the local `main`, and laying of the command by the author (see "Push a reviewed branch from a session") | `settings.json` and `workshop.json` of the laid folder, and the `workshop.json` of the repository; no default repository |
+| `tools/guide_suites.py` | plays the commands of the section "Test Oarcrew itself" of this guide, for the check of main of a project that lists its suites there | `workshop.json` of the main clone (section `launcher`) |
 | `tools/workshop_key.py` | the author lists the keys, creates and checks the one write key of that repository; refused in a session | the file given by `--settings` |
 | `tools/loosened_tests.py` | before a publication, lists the tests that accept what they refused between two commits, are gone, or whose code or helper changed; with the review file, fails on one the review does not name | its arguments: `REPO BASE TIP [REVIEW]` |
 | `tools/tickets_export.py` | writes every ticket of the project's tracker to one file, through the project's own commands, and checks it by counting (see "Exporting the tickets") | section `tickets_export` of `workshop.json` |
@@ -1688,7 +1766,7 @@ These tools read their settings beside them (or in the tree that holds them), no
 - The "version" line bears only on the file of the tool: not on its settings reader, nor on the templates. For an installed version, it proves the name of the folder and the permissions, not the content: a tool made writable, changed, then put back to read-only passes, as does a tool changed by root without touching the permissions, or a folder made by hand under the name of the commit; in case of doubt, reinstall the version into another folder and compare. The line of `run_suites.sh` bears neither on its settings reader nor on its engine. For a copy, the tool and its line of `laid_files.tsv` changed together by hand pass: compare the list with the installed version.
 - A well-formed but wrong setting (another filter, another clearance tool that returns 0) gives a false green: compare the values by hand when they change.
 - `install_version.py`: a hard link deliberately placed in an abandoned partial folder would make the targeted file writable (`git archive` produces none).
-- `install_version.py` compares the extracted files with the commit (names, bytes, execute permission) and refuses with code 3, "content differs from the commit: <file>", if a Git attribute (`.git/info/attributes` of the clone, `.gitattributes` of the commit) or a filter removes or changes one: remove the attribute from the clone, or install from a fresh clone. A version already installed is not compared again.
+- `install_version.py` compares the extracted files with the commit (names, bytes, execute permission) and refuses with code 3, "content differs from the commit: <file>", if a Git attribute (`.git/info/attributes` of the clone, `.gitattributes` of the commit) or a filter removes or changes one: remove the attribute from the clone, or install from a fresh clone. A version already installed is compared the same way, and refused when it differs.
 - The refusal to push of `after_push.py push` in a session rests on the `CLAUDECODE` variable: `env -u CLAUDECODE` gets round it. It is a safeguard against error, not a barrier.
 
 ## Test Oarcrew itself (from its clone)

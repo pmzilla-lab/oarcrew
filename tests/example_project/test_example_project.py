@@ -17,9 +17,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
+
 WORKSHOP = Path(__file__).resolve().parents[2]
 # Closed list: a new file of tools/ needs a step in this example before it is added here.
-TOOLS = ["after_push.py", "author_measures.py", "author_measures_messages.py", "check_names.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delivery_lead_times.py", "edition_trial.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "file_times.py", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "open_announcement.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_answers.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "test_dashboard.py", "test_runs.py", "third_party_skill_check.py", "ticket_life.py", "tickets_export.py", "workshop_key.py", "workshop_settings.py", "yaml_strict.py"]
+TOOLS = ["after_push.py", "author_measures.py", "author_measures_messages.py", "check_names.py", "composants.py", "composants.py.lock", "container_cleanup.py", "delivery_lead_times.py", "edition_trial.py", "etapes/corps-poussee.zsh", "etapes/modele-geste.zsh", "etapes/modele-piege-fin.sh", "file_times.py", "guide_suites.py", "install_sheets.py", "install_version.py", "lab_paths.py", "lab_paths.sh", "loosened_tests.py", "messages.py", "night_file.py", "night_file_messages.py", "night_settings.py", "nuit_trunk.py", "open_announcement.py", "pilot.py", "pilot_messages.py", "publish_release.py", "push_install.py", "push_workshop.py", "queue_check.py", "relais_session.py", "release_answers.py", "release_install.py", "return_code_pattern.py", "run_suites.sh", "settings_assemble.py", "simulation_geste.py", "spec_drift.py", "suite_engine.sh", "suite_search.py", "test_dashboard.py", "test_runs.py", "third_party_skill_check.py", "ticket_life.py", "tickets_export.py", "workshop_key.py", "workshop_settings.py", "yaml_strict.py"]
 LAUNCHER = "tests/suite_engine/fictitious_launcher.sh"
 # The folders of the workshop that install_sheets reads.
 SHEET_FOLDERS = ("agents", "commands", "skills", "docs/agents")
@@ -235,11 +238,11 @@ class ExampleProject(unittest.TestCase):
         }
 
         self.workshop = self.tmp / "workshop"
-        shutil.copytree(WORKSHOP / "tools", self.workshop / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+        copy_tracked(WORKSHOP / "tools", self.workshop / "tools")
         (self.workshop / LAUNCHER).parent.mkdir(parents=True)
         shutil.copyfile(WORKSHOP / LAUNCHER, self.workshop / LAUNCHER)
         for name in SHEET_FOLDERS:
-            shutil.copytree(WORKSHOP / name, self.workshop / name)
+            copy_tracked(WORKSHOP / name, self.workshop / name)
         self.git("init", "--quiet")
         self.git("add", "--all")
         self.git("-c", "user.name=Bike Rental", "-c", "user.email=rental@example.invalid", "commit", "--quiet", "-m", "workshop")
@@ -433,6 +436,36 @@ class ExampleProject(unittest.TestCase):
         self.assertEqual(green[-1], "run_suites: 2 asked of 2 declared, 2 shown, 0 red: VERT")
         self.add("tests/shell/test_exemple.sh", 'echo "0 passed, 0 failed, 1 skipped"\n')
         red = self.lines(launch(), 1)
+        self.assertEqual(red[-1], "run_suites: 2 asked of 2 declared, 2 shown, 1 red: ROUGE")
+
+    def test_suites_of_the_guide_played_from_a_worktree_of_the_checked_commit(self):
+        tools = self.installed_tools()
+        worktree = self.tmp / "checked"
+        identity = ("-c", "user.name=Bike Rental", "-c", "user.email=rental@example.invalid")
+        path = os.pathsep.join([os.path.dirname(sys.executable), self.environment["PATH"]])
+
+        def git(*args, cwd=None):
+            return self.lines(self.run_command("git", *identity, *args, cwd=cwd), 0)
+
+        def play():
+            return self.run_command(sys.executable, "-I", "-B", tools / "guide_suites.py", cwd=worktree, extra={"PATH": path})
+
+        # The settings of the main clone are ignored by Git; the guide of the project names its suites.
+        self.add(".gitignore", "workshop.json\n")
+        self.add("workshop.json", json.dumps({"launcher": {"timeout": 30, "records": "none"}}) + "\n")
+        self.add("tests/bell/run.sh", "echo rung\n")
+        self.add("tests/brake/run.sh", "echo held\n")
+        self.add("docs/setup.md", "# Bike rental\n\n## Test Oarcrew itself\n\n    sh tests/bell/run.sh\n    sh tests/brake/run.sh\n")
+        git("init", "--quiet", "-b", "main")
+        git("add", "--all")
+        git("commit", "--quiet", "-m", "start")
+        git("worktree", "add", "--quiet", "--detach", worktree)
+
+        green = self.lines(play(), 0)
+        self.assertEqual(green[-1], "run_suites: 2 asked of 2 declared, 2 shown, 0 red: VERT")
+        (worktree / "tests" / "brake" / "run.sh").write_text("exit 1\n", encoding="utf-8")
+        git("commit", "--quiet", "-a", "-m", "worn brake", cwd=worktree)
+        red = self.lines(play(), 1)
         self.assertEqual(red[-1], "run_suites: 2 asked of 2 declared, 2 shown, 1 red: ROUGE")
 
     def test_sheets_filled_for_the_project_then_one_changed(self):

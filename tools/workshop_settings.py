@@ -29,6 +29,7 @@ COMMAND_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 # ASCII only, no leading "-": a name is typed as an argument of the launcher.
 SUITE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 SWITCH_NAME = re.compile(r"[A-Za-z0-9_-]+")
+VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class SettingsError(Exception):
@@ -124,6 +125,24 @@ def read_seconds(root, section, key, names):
         if not (_has_kind(value, int) and value >= 1):
             raise SettingsError(f"{NAME}: setting {section}.{key}.{name}: a whole number of seconds, 1 or more")
     return seconds
+
+
+def read_names(root, section, key, declared):
+    """The list `section.key`, each name one of `declared`; empty when absent."""
+    names = read_optional(root, section, key, list, [])
+    for name in names:
+        if name not in declared:
+            raise SettingsError(f"{NAME}: setting {section}.{key}: {name or 'an empty name'} is not declared")
+    return names
+
+
+def read_variables(root, section, key):
+    """The list `section.key` of names of environment variables; empty when absent."""
+    names = read_optional(root, section, key, list, [])
+    # The entry is not repeated: it may be a value written by mistake.
+    if not all(VARIABLE_NAME.fullmatch(name) for name in names):
+        raise SettingsError(f"{NAME}: setting {section}.{key}: an entry is not the name of a variable")
+    return names
 
 
 def read_above(root, section, key, minimum, default):

@@ -2,12 +2,14 @@
 installed one (folder named after a commit, read-only files), and a synthetic project."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
 
 WORKSHOP = Path(__file__).resolve().parents[2]
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -97,7 +99,7 @@ class Case(unittest.TestCase):
         self.version = self.tmp / "versions" / COMMIT
         for part in VERSION_PARTS:
             if (WORKSHOP / part).is_dir():
-                shutil.copytree(WORKSHOP / part, self.version / part, ignore=shutil.ignore_patterns("__pycache__"))
+                copy_tracked(WORKSHOP / part, self.version / part)
         for path in self.version.rglob("*"):
             if path.is_file():
                 path.chmod(0o444)

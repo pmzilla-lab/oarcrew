@@ -1,6 +1,8 @@
 #!/bin/bash
 # Simple launcher: runs the suites a project declares in workshop.json (section "launcher"), in series unless launcher.parallel.
-# Usage, from the root of the project: /bin/bash <version>/tools/run_suites.sh [name...]   (no name: every suite, declared order)
+# Usage, from the root of the project: /bin/bash <version>/tools/run_suites.sh [--database] [name...]   (no name: every suite, declared order)
+# The suites of launcher.first_suites run before the others, one at a time. The checks of launcher.data_checks are tried at every launch, and the
+# variables of launcher.removed_variables are absent from every command of the project. --database keeps them, and runs one suite at a time.
 # Exit code: 0 every asked suite shown and green; 1 every one shown, at least one red; 2 nothing run, or incomplete result;
 # 75 another full pass holds the place (launcher.heavy_lock), nothing was started.
 # In a project that names its version (workshop.version), the first line says which version runs, or that nothing proves it.
@@ -16,10 +18,13 @@ refuse() {   # reason
 trigger=${RUN_SUITES_TRIGGER:-}; branch=${RUN_SUITES_BRANCH:-}; ticket=${RUN_SUITES_TICKET:-}
 unset RUN_SUITES_TRIGGER RUN_SUITES_BRANCH RUN_SUITES_TICKET
 case $trigger in
-  session|push|night|author) ;;
+  session|push|night|author|check) ;;
   '') trigger=${CLAUDECODE+session} ;;
-  *) refuse "RUN_SUITES_TRIGGER: one of session, push, night, author" ;;
+  *) refuse "RUN_SUITES_TRIGGER: one of session, push, night, author, check" ;;
 esac
+
+database=0
+if [ "${1:-}" = --database ]; then database=1; shift; fi
 
 tools=$(CDPATH='' cd "$(dirname "$0")" && pwd -P) || refuse "tools folder not found"
 
@@ -49,7 +54,7 @@ python3 -I -B -c "$version_reader" "$tools"
 # Prints the timeout, the folder of the record (empty: nothing is recorded), the project, the days and the size of a red output, the total
 # size of the kept outputs, the folder of
 # the lock (empty: none), the number of places, the overrun factor, the number
-# of suites at once, then eight lines per suite (whether it is serial, whether its output is kept, its time limit or nothing, the two parts of a plain unittest command or nothing, name, folder, command); a refused setting is said and nothing runs.
+# of suites at once, the variables to remove, then nine lines per suite, the first suites ahead (whether it is a first one, whether it is serial, whether its output is kept, its time limit or nothing, the two parts of a plain unittest command or nothing, name, folder, command); a refused setting is said and nothing runs.
 reader='
 import os
 import sys
@@ -97,7 +102,11 @@ try:
     needs = settings.read_commands(".", "launcher", "needs")
     checks = settings.read_commands(".", "launcher", "launch_checks")
     settings.read_seconds(".", "launcher", "launch_check_seconds", checks)
+    settings.read_names(".", "launcher", "data_checks", checks)
     settings.read_commands(".", "launcher", "user_gestures")
+    removed = settings.read_variables(".", "launcher", "removed_variables")
+    first = settings.read_names(".", "launcher", "first_suites", [suite["name"] for suite in declared])
+    declared.sort(key=lambda suite: first.index(suite["name"]) if suite["name"] in first else len(first))
     for suite in declared:
         for need in suite.get("needs", []):
             if need not in needs:
@@ -106,8 +115,9 @@ try:
     timeout = settings.read(".", "launcher", "timeout", int)
     if timeout < 1:
         raise settings.SettingsError(settings.NAME + ": setting launcher.timeout: at least 1")
-    lines = [str(timeout)] + record() + places()
+    lines = [str(timeout)] + record() + places() + [" ".join(removed)]
     for suite in declared:
+        lines += ["1" if suite["name"] in first else "0"]
         lines += ["1" if suite.get("serial", False) else "0", "1" if suite.get("keep_output", True) else "0", str(suite.get("timeout", ""))] + list(settings.split_plain(suite["command"]) or ("", ""))
         lines += [suite[field] for field in settings.SUITE_FIELDS]   # last, never empty: "$(...)" drops the trailing lines
     sys.stdout.buffer.write("".join(line + "\n" for line in lines).encode("utf-8"))
@@ -117,7 +127,7 @@ except (settings.SettingsError, UnicodeError) as error:
 '
 declared=$(python3 -I -B -c "$reader" "$tools") || exit 2
 
-serials=(); keeps=(); names=(); folders=(); commands=(); limits=(); heads=(); tails=(); declared_count=0; known=" "; DELAI=""; records=""; project=""; output_days=""; output_kb=""; output_total=""; heavy_lock=""; place_count=1; overrun_factor=""; parallel=""
+firsts=(); serials=(); keeps=(); names=(); folders=(); commands=(); limits=(); heads=(); tails=(); declared_count=0; known=" "; DELAI=""; records=""; project=""; output_days=""; output_kb=""; output_total=""; heavy_lock=""; place_count=1; overrun_factor=""; parallel=""; removed=""
 {
   IFS= read -r DELAI
   IFS= read -r records
@@ -129,9 +139,10 @@ serials=(); keeps=(); names=(); folders=(); commands=(); limits=(); heads=(); ta
   IFS= read -r place_count
   IFS= read -r overrun_factor
   IFS= read -r parallel
-  while IFS= read -r serial && IFS= read -r keep && IFS= read -r limit && IFS= read -r head && IFS= read -r tail \
+  IFS= read -r removed
+  while IFS= read -r first && IFS= read -r serial && IFS= read -r keep && IFS= read -r limit && IFS= read -r head && IFS= read -r tail \
     && IFS= read -r name && IFS= read -r folder && IFS= read -r command; do
-    serials+=("$serial"); keeps+=("$keep"); names+=("$name"); folders+=("$folder"); commands+=("$command"); limits+=("$limit"); heads+=("$head"); tails+=("$tail")
+    firsts+=("$first"); serials+=("$serial"); keeps+=("$keep"); names+=("$name"); folders+=("$folder"); commands+=("$command"); limits+=("$limit"); heads+=("$head"); tails+=("$tail")
     known="$known$name "
     declared_count=$((declared_count + 1))
   done
@@ -169,6 +180,11 @@ ENGINE_SKIP_LINE='^run_suites: skip$'
 ENGINE_NAMED_FAILURE='^run_suites: refused: '
 RETRAIT=()
 TACHES=$parallel
+if [ "$database" -eq 1 ]; then
+  TACHES=1
+else
+  for name in $removed; do RETRAIT+=(-u "$name"); done   # identifiers only, checked by the reader
+fi
 
 # Shared variables of the engine, under its names.
 RACINE=$PWD; BAVARD=1; PHASE_SUITES=""; DEPS=""; GENRE="filtré"; DEBUT_TOTAL=""; DATE_DEBUT=""; IDENTIFIANT=""; POSTE=""
@@ -188,7 +204,7 @@ ids_de_suite() { :; }
 lancer_corps_npm() { return 1; }
 report_no_skip() { :; }
 
-RUNNING=(); WRAP=(); SU_DELAI=(); SU_USUAL=(); SU_KEEP_OUTPUT=()
+RUNNING=(); WRAP=(); SU_DELAI=(); SU_USUAL=(); SU_KEEP_OUTPUT=(); SU_FIRST=()
 ENGINE_SHOW_RUNNING=1; ENGINE_OVERRUN_FACTOR=$overrun_factor; ENGINE_CLOSE_LOCK=0
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/run_suites.XXXXXX") || refuse "cannot create a temporary folder"
 watcher=""
@@ -219,8 +235,8 @@ record_refusal() {   # arguments of "record" beside the result
   record_call --result=refused --seconds=0 "$@" || echo "run_suites: 1 rows not recorded"
 }
 
-# Before the lock and the suites: launch checks and gestures of the user (a full pass, or a run for a push), then the needs of the asked
-# suites. Each command has 10 s (a launch check: its own limit when one is set) and its own process group. Writes the names of the refusing checks and the suites a need sets aside.
+# Before the lock and the suites: launch checks and gestures of the user (a full pass, or a run for a push; the data checks at every launch),
+# then the needs of the asked suites. Each command has 10 s (a launch check: its own limit when one is set) and its own process group. Writes the names of the refusing checks and the suites a need sets aside.
 preflight='
 import os
 import signal
@@ -270,7 +286,9 @@ def tried(commands, limits={}):
 
 suites = [suite for suite in settings.suites(".") if not asked or suite["name"] in asked]
 checks = settings.read_commands(".", "launcher", "launch_checks")
-refused = tried(checks, settings.read_seconds(".", "launcher", "launch_check_seconds", checks)) if checked else []
+limits = settings.read_seconds(".", "launcher", "launch_check_seconds", checks)
+always = settings.read_names(".", "launcher", "data_checks", checks)
+refused = tried({name: command for name, command in checks.items() if checked or name in always}, limits)
 wanted = {need for suite in suites for need in suite.get("needs", [])}
 absent = {name for name, command in settings.read_commands(".", "launcher", "needs").items()
           if name in wanted and attempt(command)[0]}
@@ -352,7 +370,7 @@ fi
 
 checked=0
 if [ "$kind" = full ] || [ "$trigger" = push ]; then checked=1; fi
-python3 -I -B -c "$preflight" "$tools" "$RUN" "$checked" "$@"
+env ${RETRAIT[@]+"${RETRAIT[@]}"} python3 -I -B -c "$preflight" "$tools" "$RUN" "$checked" "$@"
 case $? in
   0) ;;
   2) refusals=()
@@ -463,7 +481,7 @@ while [ "$rank" -lt "$declared_count" ]; do
         printf '%s' "${tails[$rank]}" > "$RUN/tail.$NB"
       fi
     fi
-    SU_NOM+=("$name"); SU_GENRE+=(shell); SU_INTERP+=(/bin/bash); SU_SERIE+=("${serials[$rank]}"); SU_DELAI+=("${limits[$rank]:-$DELAI}"); SU_KEEP_OUTPUT+=("${keeps[$rank]}")
+    SU_NOM+=("$name"); SU_GENRE+=(shell); SU_INTERP+=(/bin/bash); SU_FIRST+=("${firsts[$rank]}"); SU_SERIE+=("${serials[$rank]}"); SU_DELAI+=("${limits[$rank]:-$DELAI}"); SU_KEEP_OUTPUT+=("${keeps[$rank]}")
     # The engine names the path of an absent suite: the declared folder then, the relay otherwise.
     if [ -d "./$folder" ]; then SU_CHEMIN+=("$RUN/relay.$NB"); SU_ABSENT+=(0); else SU_CHEMIN+=("$folder"); SU_ABSENT+=(1); fi
     NB=$((NB + 1))

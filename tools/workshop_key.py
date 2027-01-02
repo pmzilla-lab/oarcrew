@@ -53,7 +53,7 @@ class Keys:
     def listed(self):
         done = self.call("list", "--json", "id,title,readOnly")
         try:
-            keys = json.loads(done.stdout)
+            keys = json.loads(done.stdout.strip() or "[]")   # gh may answer nothing for a repository without keys
             if done.returncode != 0 or not all({"id", "title", "readOnly"} <= set(key) for key in keys):
                 raise ValueError
         except (ValueError, TypeError):
@@ -61,11 +61,13 @@ class Keys:
         return keys
 
 
+ACCESS_REFUSED = ("denied", "Repository not found")
+
+
 def rehearsal(key_run, folder, address):
-    """True when a push rehearsal is accepted: nothing is ever changed on the remote."""
-    done = key_run.git(folder, "push", "--dry-run", "--no-follow-tags", address, "HEAD:refs/heads/key-rehearsal",
+    """A push rehearsal: nothing is ever changed on the remote."""
+    return key_run.git(folder, "push", "--dry-run", "--no-follow-tags", address, "HEAD:refs/heads/key-rehearsal",
                        environment=key_run.network_environment())
-    return done.returncode == 0
 
 
 def opens_only_its_repository(settings, work, known_hosts, other):
@@ -79,7 +81,11 @@ def opens_only_its_repository(settings, work, known_hosts, other):
     key_run.must(folder, *identity, "commit", "--quiet", "--allow-empty", "-m", "rehearsal")
     try:
         key_run.load_key()
-        return rehearsal(key_run, folder, settings["remote_url"]) and not rehearsal(key_run, folder, other)
+        if rehearsal(key_run, folder, settings["remote_url"]).returncode != 0:
+            return False
+        elsewhere = rehearsal(key_run, folder, other)   # only a refusal of access proves that the key does not open it
+        said = (elsewhere.stdout or "") + (elsewhere.stderr or "")
+        return elsewhere.returncode != 0 and any(word in said for word in ACCESS_REFUSED)
     finally:
         key_run.unload_key()
 
@@ -148,8 +154,13 @@ def create(args):
     print("workshop_key: key created, stored and checked")
 
 
+STOPPING = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+
 def withdraw(keys, before):
-    """Remove the key this run has just added, then say what the service shows."""
+    """Remove the key this run has just added, then say what the service shows. Nothing interrupts it."""
+    for name in STOPPING:
+        signal.signal(name, signal.SIG_IGN)
     def added():
         return [str(key["id"]) for key in keys.listed() if key["id"] not in before and key["title"] == TITLE]
 
@@ -173,7 +184,7 @@ def withdraw(keys, before):
 
 def interrupt(signum, frame):
     """A closed terminal or a kill goes the way of Ctrl-C, so the withdrawal and the clean-up run; a repeat must not cut them."""
-    for name in (signal.SIGHUP, signal.SIGTERM):
+    for name in STOPPING:
         signal.signal(name, signal.SIG_IGN)
     raise KeyboardInterrupt
 
@@ -185,7 +196,7 @@ def main(argv):
     parser.add_argument("--other", required=True, help="address of another repository, which the key must not open")
     parser.add_argument("--known-hosts")
     args = parser.parse_args(argv)
-    for name in (signal.SIGHUP, signal.SIGTERM):
+    for name in STOPPING:
         signal.signal(name, interrupt)
     try:
         if "CLAUDECODE" in os.environ:

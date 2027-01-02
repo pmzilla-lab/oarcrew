@@ -46,6 +46,7 @@ For security, daily reading and audits included, the method is the full copy of 
 
 - In: the supplied diff files. Out: the review file at the one path given and its triage file (`.triage` before `.md`, rewritten whole).
 - Line 1 of the review file exactly: `revue : forme=<forme> ; modele=<modele> ; sommet=<sommet> ; verdict=<verdict> ; bloquants=<n>` (lists and rules in the design of the change that defines the review header).
+- When the session pushes with `tools/push_workshop.py`, which reads the `.md` files of its reviews folder, the review line in that folder is instead: `revue : <name> ; sha=<commit> ; base=<remote main> ; verdict=passe ; bloquants=0 ; reviewer=Argus`, with `sha` and `base` in full (40 characters), as the session gives them. Only `verdict=passe` with `bloquants=0` passes. Every line of that folder that names the commit must pass: a `sommet=` field or a shortened commit there blocks the push, even beside a passing line. Name in the review each loosened test of the range.
 - Final message to Ulysses: the path, then line 1.
 
 ## Points of attention

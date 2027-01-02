@@ -81,6 +81,19 @@ class MainCheck(CheckCase):
         self.assertEqual(self.commits_run(), [b, b])
         self.assertEqual(self.ref(GREEN_REF), b)
 
+    def test_a_red_run_again_on_the_green_commit_is_red_until_a_later_green(self):
+        b = self.push("R-15")
+        self.check()
+        self.assertEqual(self.ref(GREEN_REF), b)
+        self.plan({"code": 1})
+        self.check("--again", code=1)
+        self.assertEqual((self.ref(GREEN_REF), self.ref(RED_REF)), ("", b))
+        self.check(code=1)   # no suite: the red verdict of this commit holds
+        self.assertEqual(self.state()[0], f"after push: main {b[:7]}: red")
+        self.check("--again")
+        self.assertEqual(self.ref(GREEN_REF), b)
+        self.assertEqual(self.state()[0], f"after push: main {b[:7]}: green")
+
     def test_main_moves_during_the_check(self):
         a = self.push("R-12")
         branch, b = self.prepare("R-15")

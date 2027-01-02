@@ -1,31 +1,38 @@
 #!/usr/bin/env python3
-"""Publish one reviewed version of this repository from a session: `main`, installed version, tag, release page, local `main`.
+"""Push one reviewed branch of this repository to `main` from a session, then move the local `main` forward.
 
-    python3 -I -B <folder>/push_workshop.py <commit>            all checks, then the five effects that are missing
+    python3 -I -B <folder>/push_workshop.py <commit>            all checks, then the two effects that are missing
     python3 -I -B <folder>/push_workshop.py --check <commit>    all checks and a push rehearsal, changes nothing
+    ... --local-trial <commit>    trials only: remote_url is a bare repository of this machine, no key and no private-repository proof
 
 It runs from a folder laid by push_install.py, never from the tree it pushes: settings.json, the fingerprints of every file it relies on,
 the suites, the pre-push hook and the pinned host keys are read there. Nothing has a default: no repository is named in this file.
-The key of the repository is read from the Keychain after the suites are over, handed to a private ssh-agent on its standard input for a
-bounded time, and the agent is stopped on every exit and before anything else runs: it is loaded for the remote reads, for the push of
-`main`, and for the push of the tag. The `gh` login of the account serves the release page only; `gh` never gets the key, Git never gets
-the login. Nothing is ever forced, moved or deleted. Codes: 0 the five effects are in place; 94 push refused; 95 condition missing, nothing
-pushed; 96 argument; 97 fingerprint or tool; 98 `main` possibly pushed, to be checked; 99 `main` published, a later effect is missing, call
-again. Limit: nothing here resists a hostile session running under the same account.
+The suites played are those the selector names, or else those the range touches, with those of the lists of main, the first ones and the
+red ones of main; in any doubt, all. The lists, the refusal checks, the database pass and the data protections are read on the reviewed
+base, which is then held to the remote main: a push to any other is refused. A change of a protected file or of a data protection, a list
+made shorter or a command that leaves the guide needs a passing review whose line holds `reviewer=Argus`. The key of the repository is read
+from the Keychain after the suites are over (before them only for a commit that is on no branch or is not committed, to see whether main
+holds it already), handed to a private ssh-agent on its standard input for a bounded time, and the agent is stopped on every exit and
+before anything else runs: it is loaded for the remote reads and for the push of `main`. No tag, release page nor installed version is made.
+Nothing is ever forced, moved or deleted. Codes: 0 the two effects are in place; 94 push refused; 95 condition missing, nothing pushed;
+75 another full run holds the place; 96 argument; 97 fingerprint or tool; 98 `main` possibly pushed, to be checked; 99 `main` pushed, the local `main` is missing, call again. Limit: nothing here resists a hostile session running under the same account.
 """
 from __future__ import annotations
 
 import base64
+import collections
 import contextlib
 import datetime
 import fcntl
 import hashlib
 import json
 import os
+import posixpath
 import pwd
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -41,21 +48,31 @@ SETTINGS = "settings.json"
 SUITES = "workshop.json"
 HOOK = "hooks/pre-push"
 KNOWN_HOSTS = "known_hosts"
-REQUIRED = ("push_workshop.py", SETTINGS, SUITES, "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py", HOOK,
-            KNOWN_HOSTS)
-PROGRAMS = ("git", "security", "ssh", "ssh_agent", "ssh_add", "gh")
-GUIDE, NOTES, VERSION_FILE, INSTALLER = "docs/setup.md", "docs/versions.md", "VERSION", "tools/install_version.py"
-SUITE_SECTION = "## Test Oarcrew itself"
-SUITE_FOLDER = re.compile(r"(?<![\w./-])tests/[A-Za-z0-9_-]+")
+REQUIRED = ("push_workshop.py", SETTINGS, SUITES, "run_suites.sh", "suite_engine.sh", "workshop_settings.py", "loosened_tests.py",
+            "guide_suites.py", HOOK, KNOWN_HOSTS)
+PROGRAMS = ("git", "security", "ssh", "ssh_agent", "ssh_add")
+NOTES, VERSION_FILE = "docs/versions.md", "VERSION"
+REVIEWER = "Argus"
+# The files whose change needs a review by Argus, paths from the root; a final "/" takes a whole folder. The setting only adds to it.
+PROTECTED = (".claude/", "tools/hooks/", "tools/etapes/", "tools/models/names-check.json",
+             *(f"tools/{name}" for name in (
+                 "settings_assemble.py", "publish_release.py", "release_install.py", "edition_trial.py", "open_announcement.py",
+                 "push_workshop.py", "push_install.py", "workshop_key.py", "loosened_tests.py", "after_push.py", "guide_suites.py",
+                 "run_suites.sh", "suite_engine.sh", "test_runs.py", "check_names.py", "install_sheets.py", "simulation_geste.py",
+                 "workshop_settings.py", "file_times.py")),
+             *(f"tests/{name}/" for name in (
+                 "settings_assemble", "publish_release", "release_install", "edition_trial", "open_announcement", "push_workshop",
+                 "push_install", "loosened_tests", "after_push", "guide_suites", "run_suites", "suite_engine", "test_runs", "check_names",
+                 "names_check", "install_sheets", "step_simulation", "workshop_settings", "file_times")))
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 ENTRY = re.compile(r"## Version ([0-9]+\.[0-9]+\.[0-9]+)(?: \(.*)?\s*")   # a heading of the notes, with or without a date
 CLOCK = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 TEXT_SETTINGS = ("remote_url", "anonymous_url", "control_url", "workshop_repository", "reviews_folder", "masked_address",
-                 "keychain_service", "suite_path", "copies_folder", "installed_versions")
+                 "keychain_service", "suite_path", "copies_folder")
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 ABBREVIATED_COMMIT = re.compile(r"[0-9a-f]{7,40}")
 KEPT_REF = re.compile(r"refs/heads/version-[0-9]+|refs/tags/v[0-9]+\.[0-9]+\.[0-9]+")   # admitted on the remote, if known
-TAG_NAME = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+TAG_NAME = re.compile(r"(?!refs/)[^\s]+")   # any tag the author declares, without its "refs/tags/"
 SHOWN_NAME = re.compile(r"[A-Za-z0-9._/-]{1,100}")   # a name from the remote is printed only in this form
 KEY_LIFETIME = 600   # seconds the agent keeps the key, even if this process is killed before stopping it
 ACCESS_REFUSALS = ("could not read Username", "Authentication failed")
@@ -63,6 +80,14 @@ PUSHED, TO_CHECK = "pushed", "possibly pushed, to be checked"
 PUBLISHED, ALREADY, INCOMPLETE = "published", "already published, nothing changed", "published, incomplete"
 STARTED, REFUSED_PUSH = "push in progress", "push refused: do not force"
 CHECKED = "CHECK OK: nothing was pushed"
+CALLED = "after push command called"
+TRIAL = "--local-trial"
+RED_REF, GREEN_REF = "refs/after-push/last-red", "refs/ticket-life/last-green-pass"
+PROJECT = "workshop.json"   # the settings of the project, read on main and on the pushed commit
+# Read on main: a branch never removes a protection of real data.
+MAIN_ONLY = ("launch_checks", "data_checks", "removed_variables", "launch_check_seconds")
+DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+SKIPPED = re.compile(r"(?m)^run_suites: \d+ tests skipped:")
 # A journal outlives the tool that wrote it: the causes written before keep opening the first push.
 PUSHED_CAUSES = (PUSHED, PUBLISHED, ALREADY, "second push", TO_CHECK, "poussée", "deuxième poussée", "poussée à vérifier")
 CHECKED_CAUSES = (CHECKED, "CONTRÔLE OK : rien n'a été poussé")
@@ -163,7 +188,18 @@ def check_fingerprints(folder):
     return recorded
 
 
-def read_settings(folder, recorded):
+def bare_repository(git, path):
+    """Whether `path` is the absolute path of a bare repository of this machine, and nothing else."""
+    if not (os.path.isabs(path) and os.path.isdir(path)):
+        return False
+    done = subprocess.run([git, "-C", path, "rev-parse", "--is-bare-repository", "--absolute-git-dir"], stdin=subprocess.DEVNULL,
+                          env={"PATH": SAFE_PATH, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+                          capture_output=True, encoding="utf-8", errors="replace")
+    said = done.stdout.splitlines()
+    return done.returncode == 0 and len(said) == 2 and said[0] == "true" and os.path.realpath(said[1]) == os.path.realpath(path)
+
+
+def read_settings(folder, recorded, trial=False):
     try:
         settings = json.loads((folder / SETTINGS).read_text(encoding="utf-8"))
         texts = [settings[name] for name in TEXT_SETTINGS] + [settings["programs"][name] for name in PROGRAMS]
@@ -174,8 +210,19 @@ def read_settings(folder, recorded):
         ok = ok and isinstance(scan, list) and bool(scan) and all(isinstance(part, str) for part in scan)
         free = settings.get("free_command")
         ok = ok and (free is None or (isinstance(free, list) and bool(free) and all(isinstance(part, str) for part in free)))
-        required = settings.get("required_files", [])
-        ok = ok and isinstance(required, list) and all(isinstance(part, str) and part for part in required)
+        for name in ("required_files", "protected_files"):
+            listed = settings.get(name, [])
+            ok = ok and isinstance(listed, list) and all(isinstance(part, str) and part for part in listed)
+        for name in ("required_suites", "selector", "guide_section"):
+            value = settings.get(name)
+            ok = ok and (value is None or (isinstance(value, str) and bool(value.strip())))
+        floor = settings.get("floor")
+        ok = ok and (floor is None or all(isinstance(floor[key], str) and floor[key] for key in ("list", "tool")))
+        after = settings.get("after_push_command")
+        ok = ok and (after is None or (isinstance(after, list) and bool(after) and all(isinstance(part, str) for part in after)
+                                       and os.path.isabs(after[0])))
+        limit = settings.get("command_time_limit", 1)
+        ok = ok and isinstance(limit, int) and limit > 0
         hours = settings.get("quiet_hours")
         ok = ok and (hours is None or all(CLOCK.fullmatch(hours[key]) for key in ("from", "to")))
     except (OSError, ValueError, KeyError, TypeError):
@@ -185,8 +232,6 @@ def read_settings(folder, recorded):
     check_scan_command(scan, recorded)
     if free is not None:
         check_scan_command(free, recorded, "free_command")
-    if not os.path.isabs(settings["installed_versions"]):
-        raise Stop(97, "settings: installed_versions is not an absolute path")
     for entry in settings["refused_commits"]:
         words = entry.split() if isinstance(entry, str) else []
         if not (words and FULL_COMMIT.fullmatch(words[-1])):
@@ -194,14 +239,19 @@ def read_settings(folder, recorded):
     tags = settings.get("admitted_tags", {})   # absent: no tag is admitted
     if not (isinstance(tags, dict) and all(TAG_NAME.fullmatch(name) and isinstance(value, str) and FULL_COMMIT.fullmatch(value)
                                            for name, value in tags.items())):
-        raise Stop(97, "settings: an admitted tag is badly written (name v<x.y.z> and full identifier)")
-    private = repository_of(settings["remote_url"], ("ssh",))
-    if private is None or repository_of(settings["anonymous_url"], ("https",)) != private:
-        raise Stop(97, "settings: the anonymous address does not name the pushed repository")
+        raise Stop(97, "settings: an admitted tag is badly written (tag name without refs/tags/ and full identifier)")
     for name in PROGRAMS:
         program = settings["programs"][name]
         if not (os.path.isabs(program) and os.access(program, os.X_OK)):
             raise Stop(97, "missing tool", f"tool: {name}")
+    private = repository_of(settings["remote_url"], ("ssh",))
+    if trial:
+        if private is not None:
+            raise Stop(96, f"argument refused: {TRIAL} is not for an SSH remote")
+        if not bare_repository(settings["programs"]["git"], settings["remote_url"]):
+            raise Stop(97, f"settings: {TRIAL} takes the absolute path of a bare repository of this machine")
+    elif private is None or repository_of(settings["anonymous_url"], ("https",)) != private:
+        raise Stop(97, "settings: the anonymous address does not name the pushed repository")
     return settings
 
 
@@ -231,6 +281,16 @@ def check_journal(folder):
         raise Stop(95, "unreadable journal") from None
 
 
+def journal_says(folder, commit, causes):
+    rows = [line.split("\t") for line in (folder / JOURNAL).read_text(encoding="utf-8").splitlines()]
+    return any(len(row) == 4 and row[1] == commit and row[3] in causes for row in rows)
+
+
+def pushed_already(folder, commit):
+    """An earlier call pushed this commit: nothing of main is left to repair by calling again."""
+    return journal_says(folder, commit, (PUSHED, PUBLISHED, ALREADY))
+
+
 def dry_run_logged(folder):
     """A successful --check, or an earlier push, opens the first push."""
     rows = [line.split("\t") for line in (folder / JOURNAL).read_text(encoding="utf-8").splitlines()]
@@ -257,7 +317,7 @@ def only_call(folder):
 # --- Reviews -----------------------------------------------------------------------------------------------------------------------
 
 def read_reviews(folder):
-    """[(commit, base, passed)] of every review header of the folder, in file name order.
+    """[(commit, base, passed, reviewer)] of every review header of the folder, in file name order.
 
     One form passes: full `sha` and `base`, `verdict=passe`, `bloquants=0`. Any other header that names a commit, even shortened or as
     `sommet`, counts as not passed.
@@ -279,7 +339,7 @@ def read_reviews(folder):
                     base = fields.get("base", "")
                     passed = (key == "sha" and bool(FULL_COMMIT.fullmatch(named) and FULL_COMMIT.fullmatch(base))
                               and fields.get("verdict") == "passe" and fields.get("bloquants") == "0")
-                    reviews.append((named, base, passed))
+                    reviews.append((named, base, passed, fields.get("reviewer")))
     except OSError:
         raise Stop(95, "review missing or not valid: unreadable review folder") from None
     return reviews
@@ -290,48 +350,13 @@ def check_review(reviews, commit, base=None):
     if not named:
         details = [f"the last review names {short(reviews[-1][0])}, the commit is {short(commit)}"] if reviews else []
         raise Stop(95, "review missing or not valid", *details)
-    if not all(passed for _, _, passed in named):
+    if not all(passed for _, _, passed, _ in named):
         raise Stop(95, "review missing or not valid", f"a review of {short(commit)} does not pass")
-    if base is not None and any(reviewed != base for _, reviewed, _ in named):
+    if base is not None and any(reviewed != base for _, reviewed, _, _ in named):
         raise Stop(95, "review missing or not valid", f"the reviewed base is not the remote main {short(base)}")
 
 
 # --- What the commit says ----------------------------------------------------------------------------------------------------------
-
-def guide_commands(text):
-    """The commands of the suite section of the guide: its indented lines."""
-    found, inside = [], False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = line.startswith(SUITE_SECTION)
-        elif inside and line.startswith("    ") and line.strip():
-            found.append(line.strip())
-    return found
-
-
-def suites_to_run(laid, guide):
-    """The laid list, a floor, plus every command of the guide at the commit that it does not hold word for word."""
-    commands = guide_commands(guide)
-    folders = [SUITE_FOLDER.search(command) for command in commands]
-    if not commands or not all(folders):
-        raise Stop(95, "suites of the guide: the section is empty or a command names no folder under tests/")
-    content = json.loads(laid)
-    declared = content["launcher"]["suites"]
-    held = {suite["command"] for suite in declared}
-    declared += [{"name": f"guide-{rank}", "folder": folder.group(0), "command": command}
-                 for rank, (command, folder) in enumerate(zip(commands, folders), 1) if command not in held]
-    return json.dumps(content)
-
-
-def release_notes(text, number):
-    """The entry of the version in the notes, up to the next one; None without an entry."""
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines) if (entry := ENTRY.fullmatch(line)) and entry[1] == number), None)
-    if start is None:
-        return None
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return "\n".join(lines[start:end]).strip() + "\n"
-
 
 def newest_version(text):
     """The number of the first version heading of the notes, written newest first; None without one, "" when it cannot be read."""
@@ -342,6 +367,35 @@ def newest_version(text):
     return entry[1] if entry else ""
 
 
+def is_protected(path, listed):
+    return any(path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/") for entry in listed)
+
+
+def weakened(before, after):
+    """The names of the "push" section that a commit removes or changes: a refusal check, the database pass or one of its suites.
+    What is only added is not named."""
+    checks = after.get("refusal_checks") or {}
+    found = [f"refusal_checks.{name}" for name, check in (before.get("refusal_checks") or {}).items() if checks.get(name) != check]
+    old, new = before.get("database_pass"), after.get("database_pass")
+    if old:
+        if not new or {**old, "suites": None} != {**new, "suites": None} or set(old.get("suites", [])) - set(new.get("suites", [])):
+            found.append("database_pass")
+    return found
+
+
+def named_paths(command):
+    """The words of a command that may name a file or a folder of the tree: split on spaces, quotes and shell punctuation, and a
+    module name, dotted or behind -m, read as its folder and its file."""
+    words = [word for word in re.split(r"""[\s'"`;&|()<>{}=$]+""", command) if word]
+    modules = [word for word in words if DOTTED.fullmatch(word)]
+    modules += [word[2:] or following for word, following in zip(words, [*words[1:], ""]) if word.startswith("-m")]
+    paths = {posixpath.normpath(word) for word in words}
+    for module in modules:
+        path = module.replace(".", "/")
+        paths |= {path, path + ".py"}
+    return paths
+
+
 def in_quiet_hours(hours, now):
     start, end = hours["from"], hours["to"]
     return start <= now < end if start <= end else now >= start or now < end
@@ -349,9 +403,47 @@ def in_quiet_hours(hours, now):
 
 # --- Processes ---------------------------------------------------------------------------------------------------------------------
 
+def parsed(text, what):
+    """The object a settings file holds; refused when it cannot be read."""
+    try:
+        content = json.loads(text)
+        if not isinstance(content, dict) or not all(isinstance(content.get(key, {}), dict) for key in ("launcher", "push")):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise Stop(95, f"{what} is unreadable") from None
+    return content
+
+
+def bounded(command, cwd, environment, limit, keep=False):
+    """(code, None past the time limit; standard output; errors) of a command of the project, in a process group of its own.
+
+    `keep` leaves what a command that ended has started: a database that its start command leaves running.
+    """
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as errors:
+        child = subprocess.Popen(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=out, stderr=errors,
+                                 start_new_session=True)
+        code = None
+        try:
+            code = child.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            if code is None or not keep:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+        texts = []
+        for sink in (out, errors):
+            sink.seek(0)
+            texts.append(sink.read().decode("utf-8", "replace"))
+    return code, texts[0], texts[1]
+
+
 class Run:
-    def __init__(self, folder, settings, work):
-        self.folder, self.settings = folder, settings
+    def __init__(self, folder, settings, work, trial=False):
+        self.folder, self.settings, self.trial = folder, settings, trial
+        self.branch = "main"
+        self.limit = settings.get("command_time_limit", settings["suites_time_limit"])
         self.agent = None
         self.pushing = False
         self.published = False
@@ -404,22 +496,339 @@ class Run:
                   cause="commit not found in the workshop repository")
         return copy
 
-    # Suites, on their own copy, before any access to the key.
-    def run_suites(self, commit):
+    def changed_paths(self, copy, base, commit):
+        """Every path a commit of the range adds, changes or deletes, a renamed file under both names."""
+        listed = self.must(copy, "log", "--no-renames", "--name-only", "--format=", "-z", f"{base}..{commit}")
+        return sorted({name.lstrip("\n") for name in listed.split("\0")} - {""})
+
+    # --- The forms a push takes ---
+
+    def check_forms(self, commit):
+        """The commit is on a local branch other than main, whose worktree has no uncommitted tracked file; unless main holds it."""
+        repository = self.settings["workshop_repository"]
+        if self.git(repository, "cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+            return   # refused when its copy is made
+        rows = [row.split(" ", 1) for row in self.must(repository, "for-each-ref", "--contains", commit,
+                                                       "--format=%(objectname) %(refname)", "refs/heads").splitlines()]
+        rows = [(tip, name) for tip, name in rows if name != "refs/heads/main"]
+        names = [name for tip, name in rows if tip == commit] or [name for _, name in rows]
+        problem = None if names else "the commit is on no local branch other than main"
+        if names:
+            self.branch = names[0].removeprefix("refs/heads/")
+        worktree = ""
+        for line in self.must(repository, "worktree", "list", "--porcelain").splitlines():
+            key, _, value = line.partition(" ")
+            if key == "worktree":
+                worktree = value
+            elif key == "branch" and value in names and os.path.isdir(worktree):
+                if self.must(worktree, "status", "--porcelain", "--untracked-files=no",
+                             environment={**self.environment, "GIT_OPTIONAL_LOCKS": "0"}):
+                    problem = "the worktree of the branch has a modified or staged tracked file"
+        if problem and self.remote_now() != commit:
+            raise Stop(95, problem)
+
+    def remote_now(self):
+        self.load_key()
+        try:
+            return self.remote_refs(self.work).get("refs/heads/main")
+        finally:
+            self.unload_key()
+
+    # --- Which suites ---
+
+    def touched_suites(self, copy, base, commit, suites, every_push=frozenset()):
+        """The suites that cover a changed file: in their folder, or its path or bare name held by a file of it. The suites of
+        `every_push` run anyway and cover by their folder only: what their files hold says nothing. All suites when a changed file
+        is covered by none, when none is picked or when the range cannot be read."""
+        try:
+            changed = self.changed_paths(copy, base, commit)
+        except Stop:
+            return suites
+        folders = {suite["name"]: suite["folder"].rstrip("/") + "/" for suite in suites if suite.get("folder")}
+        picked = set()
+        for path in changed:
+            # The bare name as a whole file name: "test_db.py" does not hold "db.py". A held path ends with it.
+            name = re.sub(r"[.^$*+?()\[\]{}|\\]", r"\\\g<0>", path.rsplit("/", 1)[-1])
+            whole = rf"(^|[^[:alnum:]_.-]){name}($|[^[:alnum:]_.-]|\.($|[^[:alnum:]_-]))"
+            done = self.git(copy, "grep", "-l", "-z", "-E", "-e", whole, commit, "--", *folders.values())
+            if done.returncode not in (0, 1):
+                return suites
+            holding = [path] + [found.split(":", 1)[1] for found in done.stdout.split("\0") if ":" in found]
+            covering = {name for name, folder in folders.items()
+                        if any(file.startswith(folder) for file in ([path] if name in every_push else holding))}
+            if not covering:
+                return suites
+            picked |= covering
+        picked |= {suite["name"] for suite in suites if not suite.get("folder")}
+        return [suite for suite in suites if suite["name"] in picked] or suites
+
+    def project_settings(self, copy, base, commit):
+        """(what the launcher gets, the settings of main): the suites of the pushed commit over the laid ones, the protections of main."""
+        try:
+            laid = parsed((self.folder / SUITES).read_text(encoding="utf-8"), SUITES)
+        except (Stop, OSError, UnicodeError):
+            laid = None
+        texts = {side: self.committed(copy, side, PROJECT) for side in (base, commit)}
+        main = laid if texts[base] is None else parsed(texts[base], f"{PROJECT} of main")
+        own = None if texts[commit] is None else parsed(texts[commit], f"{PROJECT} of the commit")
+        if main is None or (laid is None and own is None):
+            raise Stop(95, f"{PROJECT}: neither the repository nor the laid copy can be read")
+        content = dict(laid if laid is not None else own)
+        launcher = dict(content.get("launcher", {}))
+        ours = (own or {}).get("launcher", {})
+        launcher["suites"] = list({suite["name"]: suite for source in (launcher, ours) for suite in source.get("suites", [])}.values())
+        needs = {**launcher.get("needs", {}), **ours.get("needs", {})}
+        if needs:
+            launcher["needs"] = needs
+        if "first_suites" in ours:
+            launcher["first_suites"] = ours["first_suites"]
+        for key in MAIN_ONLY:
+            launcher.pop(key, None)
+            if key in main.get("launcher", {}):
+                launcher[key] = main["launcher"][key]
+        content["launcher"] = launcher
+        section = self.settings.get("guide_section")
+        if section:
+            import guide_suites
+            try:
+                launcher["suites"] = guide_suites.guide_suites(self.committed(copy, commit, guide_suites.GUIDE) or "",
+                                                               launcher["suites"], f"## {section}")
+            except guide_suites.GuideError as error:
+                raise Stop(95, str(error)) from None
+        return content, main
+
+    def list_of(self, copy, side, path):
+        """The names of a list of the project, one per line; None when it is absent, empty or unreadable."""
+        import workshop_settings
+        names = [line.strip() for line in (self.committed(copy, side, path) or "").splitlines() if line.strip()]
+        return names if names and all(workshop_settings.SUITE_NAME.fullmatch(name) for name in names) else None
+
+    def main_list(self, copy, base, path, declared):
+        names = self.list_of(copy, base, path)
+        if names is None:
+            raise Stop(95, f"list of main absent, empty or unreadable: {path}")
+        missing = sorted(set(names) - declared)
+        if missing:
+            raise Stop(95, f"suite listed on main and not declared: {', '.join(missing)}", f"list: {path}")
+        return names
+
+    def floor_suites(self, copy, base, listed, environment):
+        """What the floor tool of main names in its list; the whole list when that cannot be computed."""
+        source = self.committed(copy, base, self.settings["floor"]["tool"])
+        if source is not None:
+            tool = self.work / "floor.py"
+            tool.write_text(source, encoding="utf-8")
+            code, said, _ = bounded([sys.executable, "-I", "-B", str(tool)], copy, environment, self.limit)
+            names = said.split()
+            if code == 0 and names and set(names) <= set(listed):
+                return names
+        print("push_workshop: floor not computable, the whole floor list runs")
+        return listed
+
+    def selected_by_selector(self, copy, environment, declared):
+        code, said, _ = bounded(["/bin/sh", "-c", self.settings["selector"]], copy, environment, self.limit)
+        names = [line.strip() for line in said.splitlines() if line.strip()]
+        if code is None:
+            why = "time limit exceeded"
+        elif code not in (0, 3):
+            why = f"code {code}"
+        elif not names:
+            why = "no name"
+        elif not set(names) <= declared:
+            why = "a name that is not declared"
+        else:
+            return set(names)
+        print(f"push_workshop: selector not trusted ({why}): every suite runs")
+        return set(declared)
+
+    def main_red(self):
+        """None while main is not red; else the names of its red suites, empty when they are not known.
+
+        A check records the trigger "check" or "night". On the commit of the red reference, which only a check writes, the "push"
+        of `after_push.py done` is read too; elsewhere a run of a push is not a check."""
+        import workshop_settings
+        repository = Path(self.settings["workshop_repository"])
+        red, green = (self.git(repository, "rev-parse", "--quiet", "--verify", f"{ref}^{{commit}}").stdout.strip()
+                      for ref in (RED_REF, GREEN_REF))
+        try:
+            set_up = (repository / PROJECT).exists() and "suites_command" in workshop_settings.keys(repository, "ticket_life")
+        except workshop_settings.SettingsError:
+            set_up = True
+        if set_up and not (red or green):
+            raise Stop(95, "no readable verdict of the check of main: run after_push.py check")
+        behind = bool(red) and not (green and self.git(repository, "merge-base", "--is-ancestor", red, green).returncode == 0)
+        checks = ('SELECT id, result FROM "pass" WHERE project = ? AND commit_id = ? AND kind = \'full\' AND '
+                  '("trigger" IN (\'check\', \'night\') AND result IN (\'green\', \'red\') OR "trigger" = \'push\' AND result = \'red\' AND ?) '
+                  "ORDER BY rowid DESC LIMIT 1")
+        try:
+            import test_runs
+            records, project = workshop_settings.record_place(repository)
+
+            def newest(commit, referred=False):
+                if not commit or records == "none":
+                    return []
+                return test_runs.read_record(Path(records), checks, (project, commit, referred))
+
+            found = newest(green)
+            if not (found and found[0][1] == "red"):
+                if not behind:
+                    return None
+                found = newest(red, referred=True)
+            if not found:
+                return set()
+            runs = dict(test_runs.read_record(Path(records), "SELECT suite, result FROM suite_run WHERE pass_id = ? ORDER BY id",
+                                              (found[0][0],)))
+            return {suite for suite, result in runs.items() if result not in ("green", "not-proven")}
+        except (OSError, sqlite3.Error, workshop_settings.SettingsError):
+            return set() if behind or set_up else None
+
+    def selection(self, copy, base, commit, content, environment, red):
+        """The names of the suites this push runs."""
+        suites = content["launcher"]["suites"]
+        declared = {suite["name"] for suite in suites}
+        always = set(content["launcher"].get("first_suites", []))
+        if self.settings.get("required_suites"):
+            required = set(self.main_list(copy, base, self.settings["required_suites"], declared))
+            # A second command of a required folder bears another name (names_check-2): it is required with it.
+            folders = {suite["folder"].rstrip("/") for suite in suites if suite["name"] in required}
+            always |= {suite["name"] for suite in suites if suite["name"] in required or suite["folder"].rstrip("/") in folders}
+        if self.settings.get("floor"):
+            listed = self.main_list(copy, base, self.settings["floor"]["list"], declared)
+            always |= set(self.floor_suites(copy, base, listed, environment))
+        if self.settings.get("selector"):
+            picked = self.selected_by_selector(copy, environment, declared)
+        else:
+            picked = {suite["name"] for suite in self.touched_suites(copy, base, commit, suites, always)}
+        picked |= always
+        if red is not None:
+            if not red:
+                print("push_workshop: the red suites of main are not known: every suite runs")
+                return declared
+            if red - declared:
+                raise Stop(95, "main is red", f"main is red, and these suites are not declared: {', '.join(sorted(red - declared))}")
+            picked |= red
+        return picked
+
+    # --- The refusals of the project, as on main ---
+
+    def play_refusals(self, copy, base, checks, environment):
+        for number, (name, entry) in enumerate(checks.items()):
+            folder = self.work / f"refusal-{number}"
+            folder.mkdir()
+            for path in entry["files"]:
+                done = subprocess.run([self.settings["programs"]["git"], "-C", str(copy), "cat-file", "blob", f"{base}:{path}"],
+                                      env=self.environment, stdin=subprocess.DEVNULL, capture_output=True)
+                if os.path.isabs(path) or ".." in path.split("/") or done.returncode != 0:
+                    raise Stop(95, f"refusal of the project that cannot be played: {name}", f"file of main not read: {path}")
+                target = folder / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(done.stdout)
+            code, said, errors = bounded(["/bin/sh", "-c", entry["command"]], folder, {**environment, "PUSH_COPY": str(copy)},
+                                         self.limit)
+            if code == 0:
+                continue
+            details = (said + errors).strip().splitlines()[-10:]
+            if code is not None and code == entry.get("returns_to_user"):
+                raise Stop(95, f"refused by the project: {name}: a gesture of the user", *details)
+            raise Stop(95, f"refused by the project: {name}", *details)
+
+    # --- Suites, on their own copy ---
+
+    def run_suites(self, commit, base, published):
         copy = self.fresh_copy("suites", commit)
         self.must(copy, "checkout", "--quiet", "--detach", commit)
+        if self.git(copy, "cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
+            self.must(copy, "fetch", "--quiet", "--no-tags", self.settings["workshop_repository"], base,
+                      cause="review missing or not valid: the reviewed base is not a commit of the workshop repository")
+        self.must(copy, "update-ref", "refs/push/base", base)
         target = copy / SUITES
         if target.is_symlink():
             target.unlink()
-        guide = self.committed(copy, commit, GUIDE)
-        target.write_text(suites_to_run((self.folder / SUITES).read_text(encoding="utf-8"), guide or ""), encoding="utf-8")
+        sys.path.insert(0, str(self.folder))   # its modules are imported late: their fingerprints are checked first
+        content, main = self.project_settings(copy, base, commit)
+        lock = content["launcher"].get("heavy_lock")
+        if isinstance(lock, str) and lock.startswith("~/"):   # the launcher gets a throwaway HOME
+            content["launcher"]["heavy_lock"] = os.path.join(account_home(), lock[2:])
         home = self.work / "suites-home"
         home.mkdir()
         environment = {"PATH": self.settings["suite_path"], "HOME": str(home), "TMPDIR": str(self.work), "LANG": "en_US.UTF-8",
-                       "PUSH_WORKSHOP_RUN": uuid.uuid4().hex, "RUN_SUITES_TRIGGER": "push"}
+                       "PUSH_WORKSHOP_RUN": uuid.uuid4().hex, "PUSH_BASE": base}
+        red = None if published else self.main_red()
+        # Before the selector, a script of the project that may write in the copy.
+        self.play_refusals(copy, base, main.get("push", {}).get("refusal_checks", {}), environment)
+        picked = self.selection(copy, base, commit, content, environment, red)
+        database = main.get("push", {}).get("database_pass")
+        own = self.committed(copy, commit, PROJECT)
+        if database and own is not None:   # its commands are those of main, its suites those of both
+            more = parsed(own, f"{PROJECT} of the commit").get("push", {}).get("database_pass") or {}
+            database = {**database, "suites": [*database["suites"], *more.get("suites", [])]}
+        target.write_text(json.dumps(content), encoding="utf-8")
+        names = [suite["name"] for suite in content["launcher"]["suites"]]
+        played = [name for name in names if name in picked] or names
+        self.declared, self.played = set(names), set(played)
+        try:
+            self.launch_all(copy, content, database, names, played, environment)
+        except Stop as stop:
+            if not red or stop.code != 95:
+                raise
+            raise Stop(95, "main is red", f"main is red, these suites must be green in this push: {', '.join(sorted(red))}",
+                       stop.cause, *stop.details) from None
+
+    def launch_all(self, copy, content, database, names, picked, environment):
+        stored = [name for name in picked if database and name in database["suites"]]
+        if not stored:
+            self.launch(copy, environment, [] if picked == names else picked)
+            return
+        # The launcher takes the place for a run of every suite only: here the command holds it over both launches.
+        with self.place(content):
+            others = [name for name in picked if name not in stored]
+            if others:
+                self.launch(copy, environment, others)
+            try:
+                code, said, errors = bounded(["/bin/sh", "-c", database["start"]], copy, environment, self.limit, keep=True)
+                if code != 0:
+                    raise Stop(95, "throwaway database not started", *(said + errors).strip().splitlines()[-10:])
+                self.launch(copy, environment, ["--database", *stored])
+            finally:
+                if bounded(["/bin/sh", "-c", database["stop"]], copy, environment, self.limit)[0] != 0:
+                    print("push_workshop: warning: the throwaway database may still be running")
+
+    @contextlib.contextmanager
+    def place(self, content):
+        """One of the places of full runs, taken without waiting."""
+        lock = content["launcher"].get("heavy_lock")
+        if lock is None:
+            yield
+            return
+        folder = Path(lock)   # "~/" was resolved for the launcher and for this place alike
+        handle = None
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for number in range(1, content.get("rhythm", {}).get("heavy_computations", 1) + 1):
+                handle = os.open(folder / f"place.{number}", os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    os.close(handle)
+                    handle = None
+        except OSError:
+            raise Stop(95, "the place of full runs cannot be checked") from None
+        if handle is None:
+            raise Stop(75, "another run is going on, no suite was started")
+        try:
+            os.ftruncate(handle, 0)
+            os.pwrite(handle, f"trigger push, branch {self.branch}\n".encode("utf-8"), 0)
+            yield
+        finally:
+            os.close(handle)
+
+    def launch(self, copy, environment, arguments):
+        """One call of the launcher; without a name, every suite, and the launcher then takes the place itself."""
+        environment = {**environment, "RUN_SUITES_TRIGGER": "push", "RUN_SUITES_BRANCH": self.branch}
         output = self.work / "suites.txt"
         with open(output, "wb") as sink:
-            child = subprocess.Popen(["/bin/bash", str(self.folder / "run_suites.sh")], cwd=copy, env=environment,
+            child = subprocess.Popen(["/bin/bash", str(self.folder / "run_suites.sh"), *arguments], cwd=copy, env=environment,
                                      stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 code = child.wait(timeout=self.settings["suites_time_limit"])
@@ -428,18 +837,23 @@ class Run:
             finally:
                 stop_session(child.pid, str(copy))
                 child.wait()
-        print(output.read_text(encoding="utf-8", errors="replace"), end="", flush=True)
+        said = output.read_text(encoding="utf-8", errors="replace")
+        print(said, end="", flush=True)
         if code is None:
             raise Stop(95, "suites: time limit exceeded")
         if code == 75:
-            raise Stop(95, "another run is going on, no suite was started")
+            raise Stop(75, "another run is going on, no suite was started")
         if code == 2:
             raise Stop(95, "suites incomplete: not everything was proven", "the lines above name it")
         if code != 0:
             raise Stop(95, "suite red or without a result", "the lines above name it")
+        if "--database" in arguments and SKIPPED.search(said):
+            raise Stop(95, "a database test was skipped", "the lines above name it")
 
     # Key: Keychain to ssh-agent, by standard input only.
     def load_key(self):
+        if self.trial:
+            return
         self.unload_key()   # one agent at a time: a second load would leave the first one running
         refused = Stop(95, "access missing or withdrawn")
         read = subprocess.run([self.settings["programs"]["security"], "find-generic-password",
@@ -478,6 +892,8 @@ class Run:
             (self.work / "agent").unlink(missing_ok=True)
 
     def network_environment(self):
+        if self.trial:
+            return self.environment
         ssh = [self.settings["programs"]["ssh"], "-F", os.devnull, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                *(["-o", f"UserKnownHostsFile='{self.known_hosts}'", "-o", "GlobalKnownHostsFile=/dev/null"] if self.known_hosts else []),
                "-o", "UpdateHostKeys=no", "-o", "IdentityFile=none", "-o", f"IdentityAgent='{self.work / 'agent'}'",
@@ -509,7 +925,7 @@ class Run:
                        f"remote {short(base)}, commit {short(commit)}")
         rows = self.must(copy, "log", "--format=%H%x09%P%x09%ae%x09%ce", f"{base}..{commit}").splitlines()
         refused = {entry.split()[-1] for entry in self.settings["refused_commits"] if entry.strip()}
-        failed = tuple(reviewed for reviewed, _, passed in reviews if not passed)
+        failed = tuple(reviewed for reviewed, _, passed, _ in reviews if not passed)
         history = set(self.must(copy, "rev-list", commit).split())
         if refused & history:
             raise Stop(95, "refused commit in the history", *(f"commit {short(c)}" for c in sorted(refused & history)))
@@ -571,9 +987,10 @@ class Run:
         known = {}
         for name, value, peeled in ((row + "\t").split("\t")[:3] for row in rows.splitlines()):
             admitted = self.settings.get("admitted_tags", {})
-            if name.startswith("refs/tags/") and admitted.get(name.removeprefix("refs/tags/")) != value:
+            tag = name.startswith("refs/tags/")
+            if tag and admitted.get(name.removeprefix("refs/tags/")) != value:
                 continue
-            if KEPT_REF.fullmatch(name):
+            if tag or KEPT_REF.fullmatch(name):
                 known[name] = value
                 if peeled:
                     known[name + "^{}"] = peeled
@@ -592,11 +1009,10 @@ class Run:
     def remote_main(self, copy, commit, refs=None):
         refs = self.remote_refs(copy) if refs is None else refs
         known = self.known_refs()
-        current = f"refs/tags/v{self.number}"   # judged by check_tag
         unknown = set()
         for reference, value in refs.items():
             name = reference.removesuffix("^{}")
-            if reference in ("HEAD", "refs/heads/main") or name == current or known.get(reference) == value:
+            if reference in ("HEAD", "refs/heads/main") or known.get(reference) == value:
                 continue
             if not self.own_tag(copy, commit, name, refs.get(name), refs.get(name + "^{}")):
                 unknown.add(name)
@@ -607,43 +1023,29 @@ class Run:
             raise Stop(95, "main missing from the remote repository")
         return refs["refs/heads/main"]
 
-    def tag_object(self, copy, commit, number, write=False):
+    def tag_object(self, copy, commit, number):
         """The identifier of the annotated tag that depends only on the commit: name as message, committer as tagger, unsigned."""
         who = self.must(copy, "log", "-1", "--date=raw", "--format=%cn <%ce> %cd", commit)
         body = f"object {commit}\ntype commit\ntag v{number}\ntagger {who}\n\nv{number}\n"
-        done = self.git(copy, "hash-object", "-t", "tag", *(["-w"] if write else []), "--stdin", text=body)
+        done = self.git(copy, "hash-object", "-t", "tag", "--stdin", text=body)
         if done.returncode != 0:
             raise Stop(95, "tag cannot be built")
         return done.stdout.strip()
 
-    def other_commit(self, name, found, commit):
-        return Stop(95, f"tag {name} already names another commit: {short(found)}, not {short(commit)}")
-
-    def check_tag(self, copy, commit, refs):
-        """The tag of the version, in the workshop repository and on the remote. True when the remote already holds it."""
-        name = f"v{self.number}"
-        local = self.git(self.settings["workshop_repository"], "rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{commit}}")
-        if local.returncode == 0 and local.stdout.strip() != commit:
-            raise self.other_commit(name, local.stdout.strip(), commit)
-        value = refs.get(f"refs/tags/{name}")
-        if value is None:
-            return False
-        found = refs.get(f"refs/tags/{name}^{{}}", value)
-        if found != commit:
-            raise self.other_commit(name, found, commit)
-        if value != self.tag_object(copy, commit, self.number):
-            print(f"push_workshop: warning: {name} has another object, the next version will refuse it until the author admits it")
-        return True
+    def address(self):
+        """(host, path) of the remote; for a local trial, its path twice."""
+        url = self.settings["remote_url"]
+        return (url.lower(), url) if self.trial else repository_of(url, ("ssh",))
 
     def shown(self, name):
         """A ref name of the remote, unless it has an unusual form or shows where the repository is."""
-        host, path = repository_of(self.settings["remote_url"], ("ssh",))
+        host, path = self.address()
         hidden = host in name.lower() or path.lower() in name.lower() or not SHOWN_NAME.fullmatch(name)
         return "name not shown" if hidden else name
 
     def redact(self, text):
         """The last lines of a Git error, without any line that shows where the repository is."""
-        host, path = repository_of(self.settings["remote_url"], ("ssh",))
+        host, path = self.address()
         return [line for line in text.strip().splitlines() if host not in line.lower() and path not in line][-5:]
 
     def push(self, copy, base, commit):
@@ -652,6 +1054,10 @@ class Run:
         if self.remote_main(copy, commit) != base:
             raise Stop(95, "do not force: the remote main moved during the checks")
         self.check_quiet_hours()   # the suites may have run into them
+        red = self.main_red()   # a check of main may have ended during the suites
+        unplayed = set() if red is None else (red or self.declared) - self.played
+        if unplayed:
+            raise Stop(95, "main is red", f"main is red, and these suites were not played in this push: {', '.join(sorted(unplayed))}")
         if not record(self.folder, commit, "-", STARTED):
             raise Stop(95, "journal cannot be written")
         self.pushing = True
@@ -672,42 +1078,12 @@ class Run:
         self.published, self.pushing = True, False
         self.done.append("main")
         try:
-            self.check_private()
+            if not self.trial:
+                self.check_private()
         except Stop as stop:
             self.published = False   # main is not confirmed private: nothing later is tried
             self.pushing = True
             raise Stop(98, TO_CHECK, f"after the push: {stop.cause}") from None
-
-    # --- Release service: the login of the account, never the key ---
-
-    def gh(self, *args, text=None):
-        host, path = repository_of(self.settings["remote_url"], ("ssh",))
-        source = {"stdin": subprocess.DEVNULL} if text is None else {"input": text}
-        return subprocess.run([self.settings["programs"]["gh"], *args, "--repo", f"{host}/{path}"], cwd=self.work,
-                              env={"PATH": SAFE_PATH, "HOME": account_home(), "LANG": "en_US.UTF-8"},
-                              capture_output=True, encoding="utf-8", errors="replace", **source)
-
-    def read_release(self):
-        """The release page of the tag as `gh` prints it, or None when there is none."""
-        done = self.gh("release", "view", f"v{self.number}", "--json", "tagName,name,body,isDraft")
-        if done.returncode == 0:
-            return done.stdout
-        if "release not found" in done.stderr:
-            return None
-        raise Stop(95, "release service unreadable")
-
-    def compare_release(self, found, notes):
-        """One warning line when the page already there differs from the version; the page is not quoted."""
-        try:
-            page = json.loads(found)
-        except ValueError:
-            raise Stop(95, "release service unreadable") from None
-        name = f"v{self.number}"
-        plain = lambda text: text.replace("\r\n", "\n").strip()
-        differs = [label for label, other in (("draft", page.get("isDraft") is not False), ("title", page.get("name") != name),
-                                              ("notes", plain(page.get("body") or "") != plain(notes))) if other]
-        if differs:
-            print(f"push_workshop: warning: release page {name} differs: {', '.join(differs)}")
 
     # --- Conditions ---
 
@@ -725,26 +1101,85 @@ class Run:
                             capture_output=True).returncode != 0:
             raise Stop(95, "machine not free")
 
-    def read_version(self, copy, commit):
-        """The release notes of the commit; sets the version number."""
+    def check_version(self, copy, commit, versioned):
+        """VERSION is the newest entry of the notes, and the required files are there. A project whose main and commit hold no
+        VERSION has no version to hold to its notes."""
+        if versioned:
+            self.check_notes(copy, commit)
+        missing = [name for name in self.settings.get("required_files", [])
+                   if self.git(copy, "cat-file", "-e", f"{commit}:{name}").returncode != 0]
+        if missing:
+            raise Stop(95, "required file absent from the commit", *(f"file: {name}" for name in missing))
+
+    def check_notes(self, copy, commit):
         written = (self.committed(copy, commit, VERSION_FILE) or "").strip()
         if not VERSION.fullmatch(written):
             raise Stop(95, "VERSION of the commit is not x.y.z")
-        self.number = written
-        text = self.committed(copy, commit, NOTES) or ""
-        newest = newest_version(text)
+        newest = newest_version(self.committed(copy, commit, NOTES) or "")
         if newest is None:
             raise Stop(95, f"docs/versions.md has no entry for the version {written}")
         if not newest:
             raise Stop(95, "the first version heading of docs/versions.md cannot be read")
         if newest != written:
             raise Stop(95, f"VERSION says {written}, the newest entry of docs/versions.md says {newest}")
-        notes = release_notes(text, written)
-        missing = [name for name in self.settings.get("required_files", [])
-                   if self.git(copy, "cat-file", "-e", f"{commit}:{name}").returncode != 0]
-        if missing:
-            raise Stop(95, "required file absent from the commit", *(f"file: {name}" for name in missing))
-        return notes
+
+    def started_by_checks(self, copy, base, commit, main, after):
+        """(the files and folders that a data check or a refusal check starts, a line per check from which none can be read)."""
+        tracked = {name for side in (base, commit)
+                   for name in self.must(copy, "ls-tree", "-r", "-z", "--name-only", side).split("\0") if name}
+        known = tracked | {"."}
+        known |= {name[:index] for name in tracked for index, character in enumerate(name) if character == "/"}
+        checks = []
+        for launcher in (main.get("launcher", {}), after):
+            commands = launcher.get("launch_checks", {})
+            checks += [(f"data check {name}", named_paths(commands.get(name, ""))) for name in launcher.get("data_checks", [])]
+        for name, entry in main.get("push", {}).get("refusal_checks", {}).items():
+            checks.append((f"refusal check {name}", named_paths(entry["command"]) | {posixpath.normpath(f) for f in entry["files"]}))
+        started, unread = set(), {}
+        for what, paths in checks:
+            if paths & known:
+                started |= paths & known
+            else:
+                unread[f"no tracked file can be read from the command of the {what}"] = None
+        return started, list(unread)
+
+    def check_protected(self, copy, base, commit, reviews):
+        """A change of a protected file or of a data protection, a list made shorter or a command that leaves the guide needs a
+        passing review by Argus of this commit."""
+        listed = (*PROTECTED, *self.settings.get("protected_files", []))
+        changed = self.changed_paths(copy, base, commit)
+        main = self.project_settings(copy, base, commit)[1]
+        before = main.get("launcher", {})
+        text = self.committed(copy, commit, PROJECT)
+        if text is not None:
+            after = parsed(text, PROJECT).get("launcher", {})
+        else:   # removed by the range, or never tracked: the laid copy stays
+            after = {} if self.committed(copy, base, PROJECT) is not None else before
+        started, unread = self.started_by_checks(copy, base, commit, main, after)
+        details = [f"protected file: {path}" for path in changed
+                   if is_protected(path, listed) or is_protected(path, started) or "." in started]
+        details += unread
+        details += [f"data protection changed: launcher.{key}" for key in MAIN_ONLY[:3]
+                    if (before.get(key) or None) != (after.get(key) or None)]
+        ours = main.get("push", {})
+        if text is not None:
+            theirs = parsed(text, PROJECT).get("push", {})
+        else:
+            theirs = {} if self.committed(copy, base, PROJECT) is not None else ours
+        details += [f"push setting removed or weakened: {name}" for name in weakened(ours, theirs)]
+        floor = self.settings.get("floor") or {}
+        for path in (self.settings.get("required_suites"), floor.get("list")):
+            if path and set(self.list_of(copy, base, path) or ()) - set(self.list_of(copy, commit, path) or ()):
+                details.append(f"list made shorter: {path}")
+        section = self.settings.get("guide_section")
+        if section:
+            import guide_suites
+            old, new = (collections.Counter(guide_suites.guide_commands(self.committed(copy, side, guide_suites.GUIDE) or "",
+                                                                        f"## {section}")) for side in (base, commit))
+            details += [f"command leaving the guide: {line}" for line in old - new]
+        if details and not any(commit.startswith(named) and passed and reviewer == REVIEWER
+                               for named, _, passed, reviewer in reviews):
+            raise Stop(95, "a review by Argus is needed (reviewer=Argus)", *details)
 
     def check_loosened(self, copy, base, commit):
         """Every test the range loosens is named in a review of the commit."""
@@ -762,37 +1197,40 @@ class Run:
         check_review(reviews, commit)
         check_journal(self.folder)   # an unreadable journal stops before the suites
         self.check_machine()
-        self.run_suites(commit)
+        self.check_forms(commit)
+        # The base the review names; it is held to the remote main once the key may be read.
+        chosen = [reviewed for named, reviewed, _, _ in reviews if commit.startswith(named)][-1]
+        self.run_suites(commit, chosen, pushed_already(self.folder, commit))
         self.seal()
         recorded = check_fingerprints(self.folder)   # a suite runs under the same account
-        read_settings(self.folder, recorded)
+        read_settings(self.folder, recorded, self.trial)
         copy = self.fresh_copy("push", commit)
-        notes = self.read_version(copy, commit)
-        found = self.read_release()
-        has_page = found is not None
-        if has_page:
-            self.compare_release(found, notes)
-        # The key is loaded for the remote reads only, then again for each push, once every check has passed.
+        self.check_version(copy, commit, any(self.committed(copy, side, VERSION_FILE) is not None for side in (chosen, commit)))
+        # The key is loaded for the remote reads only, then again for the push, once every check has passed.
         self.load_key()
         refs = self.remote_refs(copy)
-        tagged = self.check_tag(copy, commit, refs)
         base = self.remote_main(copy, commit, refs)
         published = base == commit
         if published:
             # A second call: the range checked is the one the passing review names.
-            base = [reviewed for named, reviewed, _ in reviews if commit.startswith(named)][-1]
+            base = [reviewed for named, reviewed, _, _ in reviews if commit.startswith(named)][-1]
         if mode != "--check" and not dry_run_logged(self.folder):
             raise Stop(95, "first push: run the --check trial first")
         self.must(copy, "fetch", "--quiet", "--no-tags", self.settings["remote_url"], "refs/heads/main",
                   environment=self.network_environment(), cause="unreadable remote repository")
         self.unload_key()
         self.check_range(copy, base, commit, reviews)
-        check_review(read_reviews(self.settings["reviews_folder"]), commit, base)
+        reviews = read_reviews(self.settings["reviews_folder"])
+        check_review(reviews, commit, base)
+        if base != chosen and not published:
+            raise Stop(95, "review missing or not valid", "the suites were chosen on another base than the reviewed one")
+        self.check_protected(copy, base, commit, reviews)
         self.check_loosened(copy, base, commit)
         self.scan(copy, base, commit)
-        self.check_private()
+        if not self.trial:
+            self.check_private()
         if mode == "--check":
-            self.rehearse(copy, commit, tagged, has_page)
+            self.rehearse(copy, commit)
             return CHECKED
         if published:
             self.published = True
@@ -800,22 +1238,34 @@ class Run:
         else:
             self.save_copy(copy, base)
             self.push(copy, base, commit)
-        changed = self.later_effects(copy, commit, tagged, notes)
+        self.call_after_push(commit)
+        changed = self.advance_local(commit)
         if not published:
             return PUSHED
         return PUBLISHED if changed else ALREADY
 
-    def rehearse(self, copy, commit, tagged, has_page):
+    def rehearse(self, copy, commit):
         self.load_key()
         done = self.git(copy, "push", "--dry-run", "--no-follow-tags", self.settings["remote_url"], f"{commit}:refs/heads/main",
                         environment=self.network_environment(), settings=(f"core.hooksPath={self.folder / 'hooks'}",))
         self.unload_key()
         if done.returncode != 0:
             raise Stop(95, "push rehearsal refused", *self.redact(done.stderr))
-        name = f"v{self.number}"
-        print(f"push_workshop: tag {name}: {'already there' if tagged else 'would be created on ' + short(commit)}")
-        print(f"push_workshop: release page {name}: {'already there' if has_page else 'would be created'}")
         print(f"push_workshop: local main: {self.expected_advance(commit)}")
+
+    def call_after_push(self, commit):
+        """The program of the project, once for a commit confirmed on the remote main; its failure changes no code."""
+        command = self.settings.get("after_push_command")
+        if command is None or journal_says(self.folder, commit, (CALLED,)):
+            return
+        record(self.folder, commit, "-", CALLED)
+        try:
+            code = bounded([*command, self.branch, commit], self.settings["workshop_repository"], dict(os.environ), self.limit)[0]
+        except OSError:
+            code = -1
+        if code != 0:
+            why = "time limit exceeded" if code is None else "not started" if code == -1 else f"code {code}"
+            print(f"push_workshop: warning: after_push_command failed ({why})")
 
     def expected_advance(self, commit):
         """What advance() would do to the local main as it is now."""
@@ -828,87 +1278,19 @@ class Run:
             return f"would not move: it cannot go forward to {short(commit)}"
         return f"would move forward to {short(commit)}, fast-forward only"
 
-    # --- The effects after main: each skipped when done, the first failure stops ---
+    # --- The effect after main: skipped when done ---
 
-    def later_effects(self, copy, commit, tagged, notes):
-        changed = False
-        for effect, step in (("installed version", lambda: self.install(copy, commit)),
-                             ("tag", lambda: not tagged and self.push_tag(copy, commit)),
-                             ("release page", lambda: self.release_page(notes)),
-                             ("local main", lambda: self.advance(commit))):
-            self.missing = effect
-            try:
-                changed = bool(step()) or changed
-            except Stop as stop:
-                raise Stop(99, self.incomplete(stop.cause), *stop.details) from None
-            self.done.append(effect)
+    def advance_local(self, commit):
+        self.missing = "local main"
+        try:
+            changed = self.advance(commit)
+        except Stop as stop:
+            raise Stop(99, self.incomplete(stop.cause), *stop.details) from None
+        self.done.append("local main")
         return changed
 
     def incomplete(self, why):
         return f"{INCOMPLETE}: done {', '.join(self.done)}; missing {self.missing or 'the later effects'} ({why})"
-
-    def install(self, copy, commit):
-        """The version extracted by the script of the commit, without the key, then compared here with the commit."""
-        into = Path(self.settings["installed_versions"])
-        target = into / commit
-        new = not os.path.lexists(target)
-        if new:
-            script = self.committed(copy, commit, INSTALLER)
-            if script is None:
-                raise Stop(99, "the commit holds no installation script")
-            tool = self.work / "install" / "install_version.py"
-            tool.parent.mkdir(exist_ok=True)
-            tool.write_text(script, encoding="utf-8")
-            done = subprocess.run([sys.executable, "-I", "-B", str(tool), commit, "--into", str(into), "--from", str(copy)],
-                                  env=self.environment, stdin=subprocess.DEVNULL, capture_output=True)
-            if done.returncode != 0:
-                raise Stop(99, "installation failed")
-        self.compare_installed(copy, commit, target)
-        return new
-
-    def compare_installed(self, copy, commit, target):
-        different = Stop(99, "the installed version differs from the commit")
-        committed = {}
-        for row in self.must(copy, "ls-tree", "-r", "-z", commit).split("\0"):
-            if row:
-                details, name = row.split("\t", 1)
-                mode, _, identifier = details.split()
-                committed[name] = (mode == "100755", identifier)
-        if target.is_symlink() or not target.is_dir():
-            raise different
-        found = {}
-        for parent, folders, files in os.walk(target):
-            for name in files + [d for d in folders if os.path.islink(os.path.join(parent, d))]:
-                path = Path(parent) / name
-                if path.is_symlink():
-                    raise different
-                content = path.read_bytes()
-                identifier = hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
-                found[path.relative_to(target).as_posix()] = (bool(path.stat().st_mode & 0o100), identifier)
-        if found != committed:
-            raise different
-
-    def push_tag(self, copy, commit):
-        name = f"refs/tags/v{self.number}"
-        value = self.tag_object(copy, commit, self.number, write=True)
-        self.load_key()
-        done = self.git(copy, "push", "--no-follow-tags", self.settings["remote_url"], f"{value}:{name}",
-                        environment=self.network_environment(), settings=(f"core.hooksPath={self.folder / 'hooks'}",))
-        after = self.remote_refs(copy).get(name)
-        self.unload_key()
-        if done.returncode != 0 or after != value:
-            raise Stop(99, "the tag was not read back on the remote")
-        return True
-
-    def release_page(self, notes):
-        """Creates the page of the tag; an existing page, draft included, is left as it is."""
-        if self.read_release() is not None:
-            return False
-        name = f"v{self.number}"
-        done = self.gh("release", "create", name, "--verify-tag", "--title", name, "--notes-file", "-", text=notes)
-        if done.returncode != 0:
-            raise Stop(99, "the release service refused the page")
-        return True
 
     def advance(self, commit):
         """`git merge --ff-only` in the workshop folder, its hooks active: Git refuses local files and divergence by itself."""
@@ -958,11 +1340,11 @@ def interrupt(signum, frame):
 
 
 def arguments(argv):
-    mode = argv[0] if argv and argv[0] == "--check" else ""
-    rest = argv[1:] if mode else argv
-    if len(rest) != 1 or not FULL_COMMIT.fullmatch(rest[0]):
-        raise Stop(96, "argument refused: [--check] <full commit>")
-    return mode, rest[0]
+    """(mode, whether a local trial, commit)."""
+    flags, rest = argv[:-1], argv[-1:]
+    if len(set(flags)) != len(flags) or not set(flags) <= {"--check", TRIAL} or not (rest and FULL_COMMIT.fullmatch(rest[0])):
+        raise Stop(96, f"argument refused: [--check] [{TRIAL}] <full commit>")
+    return "--check" if "--check" in flags else "", TRIAL in flags, rest[0]
 
 
 def after_failure(run, code, cause, why):
@@ -982,15 +1364,17 @@ def locked_command(folder, argv, held):
     mode, commit, run = "", "-", None
     try:
         recorded = check_fingerprints(folder)
-        mode, commit = arguments(argv)
-        settings = read_settings(folder, recorded)
+        mode, trial, commit = arguments(argv)
+        settings = read_settings(folder, recorded, trial)
         if settings.get("active") is not True:
             raise Stop(95, "not in service yet")
         held.enter_context(only_call(folder))
         for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(name, interrupt)
         with tempfile.TemporaryDirectory(prefix="push-", ignore_cleanup_errors=True) as work:
-            run = Run(folder, settings, Path(work).resolve())
+            run = Run(folder, settings, Path(work).resolve(), trial)
+            if trial:
+                print("push_workshop: local trial: a bare repository of this machine, no key, no private-repository proof")
             try:
                 cause = run.execute(mode, commit)
             finally:
@@ -1013,7 +1397,7 @@ def locked_command(folder, argv, held):
 
 
 if __name__ == "__main__":
-    # Before anything: the installer of the published commit refuses another Python, and it runs after the push of main.
+    # Before anything: nothing is read nor pushed by another Python.
     if sys.version_info[:2] != (3, 15):
         print("push_workshop: Python 3.15 required, found Python %d.%d.%d; nothing was pushed. Run it with python3.15." % sys.version_info[:3])
         sys.exit(97)

@@ -7,8 +7,9 @@ The repository is the one that holds this file; --from names another one, which 
 Standard library and git only. The content comes from `git archive`, so uncommitted edits are never in a version. The git settings of the
 account that would change it are overridden, and the extracted files are compared with the commit (names, bytes, executable bit): any
 difference is refused. The files are extracted into a partial folder, compared, made read-only, then renamed: the rename is the only step
-that makes a version visible. An installed version is never changed nor deleted. There is no default versions folder. Codes: 0 installed or already installed, 2 usage or malformed commit,
-3 unknown commit, installation impossible, or a Python other than 3.15.
+that makes a version visible. An installed version is never changed nor deleted; one already there is compared with its commit the same way, and refused when it differs. There is no default
+versions folder. Codes: 0 installed or already installed, 2 usage or malformed commit, 3 unknown commit, installation impossible, installed
+version that differs, or a Python other than 3.15.
 """
 from __future__ import annotations
 
@@ -138,11 +139,16 @@ def _committed_files(repository, commit):
     return files
 
 
+def _unreadable(error):
+    """A folder that cannot be listed is refused, never skipped as os.walk does."""
+    raise error
+
+
 def _extracted_files(folder):
     """Each file under `folder`, in the form of _committed_files."""
     root = os.fsencode(folder)
     files = {}
-    for parent, _, names in os.walk(root):
+    for parent, _, names in os.walk(root, onerror=_unreadable):
         for name in names:
             path = os.path.join(parent, name)
             with open(path, "rb") as stream:
@@ -160,6 +166,15 @@ def _check_same_content(repository, commit, folder):
         raise Impossible(f"content differs from the commit: {different[0].decode('utf-8', 'replace')}")
 
 
+def _check_installed(repository, commit, target):
+    """Refuse an installed version that is no longer its commit; nothing is changed. A link is never part of a version."""
+    for parent, folders, files in os.walk(target, onerror=_unreadable):
+        links = [name for name in folders + files if os.path.islink(os.path.join(parent, name))]
+        if links:
+            raise Impossible(f"content differs from the commit: {os.path.relpath(os.path.join(parent, links[0]), target)}")
+    _check_same_content(repository, commit, target)
+
+
 def install(repository, commit, into):
     """Install the version; return True when it was installed, False when it was already there."""
     target = into / commit
@@ -168,6 +183,7 @@ def install(repository, commit, into):
     if target.is_symlink():
         raise Impossible("the version is a link")
     if target.is_dir():
+        _check_installed(repository, commit, target)
         return False
     partial = into / f".{commit}.partial-{os.getpid()}"
     if partial.is_symlink():
@@ -184,6 +200,7 @@ def install(repository, commit, into):
         except OSError:
             if target.is_symlink() or not target.is_dir():
                 raise
+            _check_installed(repository, commit, target)   # it appeared meanwhile: it is compared like any other
             return False
         return True
     finally:

@@ -15,6 +15,8 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from project_case import WORKSHOP, ProjectCase  # noqa: E402
 
@@ -180,7 +182,7 @@ class Calls(LauncherCase):
 
     def copied_tools(self):
         copy = self.tmp / "tools"
-        shutil.copytree(WORKSHOP / "tools", copy, ignore=shutil.ignore_patterns("__pycache__"))
+        copy_tracked(WORKSHOP / "tools", copy)
         self.tools = copy
         return copy
 

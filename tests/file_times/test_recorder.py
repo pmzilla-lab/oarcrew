@@ -6,12 +6,13 @@ Synthetic project in a temporary folder, no network: `uv` is a fake that logs it
 """
 import os
 import re
-import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tracked_copy import copy_tracked  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from recorder_case import RECORDER, WORKSHOP, RecorderCase, module  # noqa: E402
 
@@ -39,7 +40,7 @@ class PlainCommand(RecorderCase):
         self.two_files()
         self.declare(PLAIN)
         without = self.tmp / "tools-without-recorder"
-        shutil.copytree(WORKSHOP / "tools", without, ignore=shutil.ignore_patterns("__pycache__", "file_times.py"))
+        copy_tracked(WORKSHOP / "tools", without, without=("file_times.py",))
         with_it = self.launch()
         run = self.last_run()
         self.tools = without
